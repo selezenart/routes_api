@@ -294,6 +294,8 @@ def search_connections(
     *,
     max_transfers: int = 1,
     limit: int = 3,
+    via_eva: str | None = None,
+    max_minutes: int | None = None,
 ) -> list[ConnectionOption]:
     """Up to ``limit`` options leaving ``from_eva`` within WINDOW_HOURS after ``depart_after``.
 

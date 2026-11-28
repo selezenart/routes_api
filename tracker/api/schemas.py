@@ -118,5 +118,9 @@ class ConnectionSearch(BaseModel):
             "use the same day type"
         ))
     day_type: Literal["weekday", "weekend"]
+    via_eva: str | None = Field(
+        default=None, description="Required stop: transfer there, or a direct train passing it"
+    )
+    max_minutes: int | None = Field(default=None, description="Longest planned travel time allowed")
     options: list[ConnectionOption] = Field(description="Best first (earliest expected arrival), at most 3")
     message: str | None = Field(default=None, description="Why options is empty, if it is")
