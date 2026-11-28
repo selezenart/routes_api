@@ -1,4 +1,4 @@
-# Delay tracker (tracker/). The Django app in src/ keeps using requirements.txt.
+# Bahn Delay Tracker backend (tracker/). The dashboard in dashboard/ has its own package.json.
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
