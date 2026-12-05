@@ -31,6 +31,10 @@ export interface ConnectionQuery extends Period {
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '')
 
+if (import.meta.env.PROD && !import.meta.env.VITE_API_URL) {
+  console.warn('VITE_API_URL is not set; the dashboard calls http://localhost:8000.')
+}
+
 export class ApiError extends Error {
   readonly status: number
 

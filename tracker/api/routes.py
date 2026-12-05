@@ -109,26 +109,33 @@ def connections(
     to_eva: Annotated[str, Query(description="Destination station EVA number")],
     depart_after: Annotated[str, Query(description="Earliest departure, HH:MM Europe/Berlin")],
     day: Annotated[Literal["weekday", "weekend"] | None, Query(description="Day type; default: today")] = None,
+    via_eva: Annotated[str | None, Query(description="Required stop: transfer there or pass it directly")] = None,
+    max_minutes: Annotated[int | None, Query(ge=1, le=1440, description="Longest planned travel time")] = None,
 ) -> ConnectionSearch:
-    for eva in (from_eva, to_eva):
-        if eva not in STATIONS:
+    for eva in (from_eva, to_eva, via_eva):
+        if eva is not None and eva not in STATIONS:
             raise HTTPException(404, f"Unknown station {eva}")
     if from_eva == to_eva:
         raise HTTPException(422, "'from_eva' and 'to_eva' must differ")
+    if via_eva is not None and via_eva in (from_eva, to_eva):
+        raise HTTPException(422, "'via_eva' must differ from 'from_eva' and 'to_eva'")
     m = _HHMM.fullmatch(depart_after)
     if not m:
         raise HTTPException(422, "'depart_after' must be HH:MM (00:00-23:59)")
     depart = time(int(m[1]), int(m[2]))
     day_type = day or ("weekend" if p.now.astimezone(BERLIN).weekday() >= 5 else "weekday")
     options = search_connections(
-        session, from_eva, to_eva, depart, day_type, p.start, p.end, p.now
+        session, from_eva, to_eva, depart, day_type, p.start, p.end, p.now,
+        via_eva=via_eva, max_minutes=max_minutes,
     )
     message = None
     if not options:
         end_hour = (depart.hour + WINDOW_HOURS) % 24
         message = (
             f"No connection between {STATIONS[from_eva]} and {STATIONS[to_eva]} departing "
-            f"{depart_after}-{end_hour:02d}:{depart.minute:02d} on "
+            f"{depart_after}-{end_hour:02d}:{depart.minute:02d}"
+            f"{f' via {STATIONS[via_eva]}' if via_eva else ''}"
+            f"{f' within {max_minutes} min' if max_minutes else ''} on "
             f"{'weekdays' if day_type == 'weekday' else 'weekends'} in the observed data."
         )
     return ConnectionSearch(
@@ -139,6 +146,8 @@ def connections(
         to_name=STATIONS[to_eva],
         depart_after=depart_after,
         day_type=day_type,
+        via_eva=via_eva,
+        max_minutes=max_minutes,
         options=options,
         message=message,
     )

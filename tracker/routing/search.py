@@ -305,24 +305,48 @@ def search_connections(
     transfer station only the best chain is kept, so one second train cannot fill the list.
     Services leaving after midnight inside the window still use the requested ``day_type``.
     Transfers wait between MIN_TRANSFER_MINUTES and MAX_TRANSFER_MINUTES (planned slack).
+    ``via_eva`` keeps options that transfer there, or direct trains whose trip also stops there
+    between the two stations (ValueError if it equals either end). ``max_minutes`` drops options
+    with a longer planned duration before ranking.
     """
     if max_transfers > 1:
         raise ValueError("only direct and one-transfer connections are supported")
+    if via_eva is not None and via_eva in (from_eva, to_eva):
+        raise ValueError("via_eva must differ from from_eva and to_eva")
+    runs = load_runs(session, start, end, now)
+    via_trips = _via_trips(runs, from_eva, to_eva, via_eva) if via_eva else set()
     services = [
-        s for s in build_services(load_runs(session, start, end, now))
+        s for s in build_services(runs)
         if s.day_type == day_type and s.runs >= MIN_RUNS
     ]
     index = index_services(services)
     rel_start = depart_after.hour * 60 + depart_after.minute
     best: dict[tuple, Scored] = {}
     for chain in _chains(services, from_eva, to_eva, rel_start, max_transfers):
+        if via_eva is not None and not _passes_via(chain, via_eva, via_trips):
+            continue
         sc = score(index, chain, rel_start)
+        if max_minutes is not None and sc.option.planned_duration_minutes > max_minutes:
+            continue
         # one train must not fill the list: keep the best way to reach each last-leg service
         key = (id(chain[-1]), chain[0].to_eva if len(chain) == 2 else None)
         if key not in best or _better(sc, best[key]):
             best[key] = sc
     scored = sorted(best.values(), key=lambda sc: (sc.expected_arrival, -sc.on_time, sc.option.transfers))
     return [sc.option for sc in scored[:limit]]
+
+
+def _via_trips(runs: list[Run], from_eva: str, to_eva: str, via_eva: str) -> set[str]:
+    """Trips that stop at ``via_eva`` after ``from_eva`` and before ``to_eva``."""
+    before = {r.trip for r in runs if r.from_eva == from_eva and r.to_eva == via_eva}
+    after = {r.trip for r in runs if r.from_eva == via_eva and r.to_eva == to_eva}
+    return before & after
+
+
+def _passes_via(chain: list[Service], via_eva: str, via_trips: set[str]) -> bool:
+    if len(chain) == 2:
+        return chain[0].to_eva == via_eva
+    return bool(chain[0].trips & via_trips)
 
 
 def _better(new: Scored, old: Scored) -> bool:

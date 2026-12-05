@@ -375,6 +375,47 @@ def test_connections_bad_time_422(client, search, bad):
     assert search.calls == []
 
 
+def test_connections_via_and_max_passed_and_echoed(client, search):
+    body = _conn(client, via_eva="8000260", max_minutes=120).json()
+    c = search.calls[0]
+    assert c["via_eva"] == "8000260" and c["max_minutes"] == 120
+    assert body["via_eva"] == "8000260" and body["max_minutes"] == 120
+
+
+def test_connections_via_and_max_default_none(client, search):
+    body = _conn(client).json()
+    assert search.calls[0]["via_eva"] is None and search.calls[0]["max_minutes"] is None
+    assert body["via_eva"] is None and body["max_minutes"] is None
+
+
+def test_connections_unknown_via_404(client, search):
+    assert _conn(client, via_eva="1234567").status_code == 404
+    assert search.calls == []
+
+
+def test_connections_via_equal_to_ends_422(client, search):
+    assert _conn(client, via_eva=EVA).status_code == 422
+    assert _conn(client, via_eva=FRA).status_code == 422
+    assert search.calls == []
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "1441", "abc", "1.5"])
+def test_connections_max_minutes_422(client, search, bad):
+    assert _conn(client, max_minutes=bad).status_code == 422
+    assert search.calls == []
+
+
+def test_connections_max_minutes_bounds_ok(client, search):
+    assert _conn(client, max_minutes=1).status_code == 200
+    assert _conn(client, max_minutes=1440).status_code == 200
+
+
+def test_connections_empty_message_mentions_via_and_max(client, search):
+    search.result["options"] = []
+    msg = _conn(client, via_eva="8000260", max_minutes=90).json()["message"]
+    assert " via " in msg and "within 90 min" in msg
+
+
 def test_connections_bad_day_422(client, search):
     assert _conn(client, day="holiday").status_code == 422
 

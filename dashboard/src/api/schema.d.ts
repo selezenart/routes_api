@@ -585,6 +585,10 @@ export interface operations {
                 depart_after: string;
                 /** @description Day type; default: today */
                 day?: ("weekday" | "weekend") | null;
+                /** @description Required stop: transfer there or pass it directly */
+                via_eva?: string | null;
+                /** @description Longest planned travel time */
+                max_minutes?: number | null;
                 /** @description First day (Europe/Berlin), inclusive */
                 from?: string | null;
                 /** @description Last day (Europe/Berlin), inclusive */

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from fastapi import FastAPI
@@ -13,8 +13,6 @@ from tracker.api.deps import BERLIN
 from tracker.api.routes import router
 from tracker.config import load_settings
 from tracker.db.session import make_engine, make_session_factory
-
-ALLOWED_ORIGINS = ["http://localhost:5173"]
 
 _lazy_factory: sessionmaker[Session] | None = None
 
@@ -32,12 +30,17 @@ def lazy_session() -> Session:
 
 
 def create_app(
-    session_factory: Callable[[], Session], clock: Callable[[], datetime] = default_clock
+    session_factory: Callable[[], Session],
+    clock: Callable[[], datetime] = default_clock,
+    cors_origins: Sequence[str] | None = None,
 ) -> FastAPI:
+    """App with GET-only CORS for ``cors_origins`` (default: settings, ``CORS_ORIGINS`` env)."""
+    if cors_origins is None:
+        cors_origins = load_settings(require_api=False).cors_origins
     app = FastAPI(title="Bahn Delay Tracker API", description="Delay statistics from Deutsche Bahn Timetables data.")
     app.state.session_factory = session_factory
     app.state.clock = clock
-    app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["GET"])
+    app.add_middleware(CORSMiddleware, allow_origins=list(cors_origins), allow_methods=["GET"])
     app.include_router(router)
     return app
 

@@ -1,0 +1,88 @@
+.connection-results {
+  display: grid;
+  gap: 1rem;
+}
+
+.connection-basis,
+.connection-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.connection-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.connection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.connection-head h3,
+.connection-head p {
+  margin: 0;
+}
+
+.connection-times {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.connection-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.connection-summary dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.connection-summary dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.connection-chance {
+  color: var(--good);
+}
+
+.connection-legs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.connection-legs li {
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.connection-legs p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.leg-stats {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.leg-transfer {
+  color: var(--warn);
+  font-size: 0.9rem;
+}
+
+.transfer-risk {
+  color: var(--bad);
+}

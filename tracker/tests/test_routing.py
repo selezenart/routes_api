@@ -320,3 +320,63 @@ def test_malformed_and_same_order_stop_ids_ignored(session):
 def test_arrival_not_after_departure_is_no_run(session):
     train(session, "w", THU, [(A, None, "09:10", 0), (B, "08:10", None, 0)])
     assert load_runs(session, START, END, NOW) == []
+
+
+# --- via_eva and max_minutes ---
+
+
+def through(session, trip, day, dep="08:10", arr="09:10"):
+    """A -> C -> B on one train (stops at C)."""
+    train(session, trip, day, [(A, None, dep, 0), (C, "08:40", "08:42", 0), (B, arr, None, 0)])
+
+
+def test_via_direct_train_passing_via(session):
+    through(session, "p1", THU)
+    [opt] = search(session, A, B, via_eva=C)
+    assert opt.transfers == 0 and [leg.to_eva for leg in opt.legs] == [B]
+
+
+def test_via_direct_train_skipping_via_excluded(session):
+    direct(session, "s1", THU)
+    assert search(session, A, B, via_eva=C) == []
+    assert len(search(session, A, B)) == 1
+
+
+def test_via_transfer_at_via_kept_other_transfer_station_dropped(session):
+    change(session, THU, "x")
+    assert [leg.to_eva for leg in search(session, A, B, via_eva=C)[0].legs] == [C, B]
+    D = "8000105"  # Frankfurt
+    assert search(session, A, B, via_eva=D) == []
+
+
+def test_via_keeps_only_matching_options(session):
+    through(session, "p1", THU, dep="08:10", arr="09:10")
+    direct(session, "s1", THU, dep="08:20", arr="09:20", line="RE9")
+    assert lines(search(session, A, B)) == ["RE1", "RE9"]
+    assert lines(search(session, A, B, via_eva=C)) == ["RE1"]
+
+
+def test_via_equal_to_ends_raises(session):
+    for via in (A, B):
+        with pytest.raises(ValueError):
+            search(session, A, B, via_eva=via)
+
+
+def test_via_after_destination_does_not_count(session):
+    train(session, "w1", THU, [(A, None, "08:10", 0), (B, "09:10", "09:12", 0), (C, "09:40", None, 0)])
+    assert search(session, A, B, via_eva=C) == []
+
+
+def test_max_minutes_drops_slow_option_and_faster_moves_up(session):
+    direct(session, "slow", THU, dep="08:00", arr="10:00", line="SLOW")  # 120 min, arrives first
+    direct(session, "fast", THU, dep="09:30", arr="10:30", line="FAST")  # 60 min
+    assert lines(search(session, A, B, limit=1)) == ["SLOW"]
+    assert lines(search(session, A, B, limit=1, max_minutes=90)) == ["FAST"]
+    assert search(session, A, B, max_minutes=60)[0].planned_duration_minutes == 60
+    assert search(session, A, B, max_minutes=59) == []
+
+
+def test_max_minutes_applies_to_transfer_duration(session):
+    change(session, THU, "x")  # 130 min with the wait
+    assert len(search(session, A, B, max_minutes=130)) == 1
+    assert search(session, A, B, max_minutes=129) == []

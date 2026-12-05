@@ -9,6 +9,7 @@ from dotenv import find_dotenv, load_dotenv
 
 DEFAULT_DATABASE_URL = "sqlite:///tracker.db"
 DEFAULT_RAW_ARCHIVE_DIR = "data/raw"  # git-ignored
+DEFAULT_CORS_ORIGINS = "http://localhost:5173"  # dashboard dev server
 
 
 class ConfigError(Exception):
@@ -21,9 +22,10 @@ class Settings:
     api_key: str
     database_url: str
     raw_archive_dir: str = DEFAULT_RAW_ARCHIVE_DIR
+    cors_origins: tuple[str, ...] = (DEFAULT_CORS_ORIGINS,)
 
     def __repr__(self) -> str:  # keep secrets out of logs and tracebacks
-        return f"Settings(client_id=***, api_key=***, database_url={self.database_url!r}, raw_archive_dir={self.raw_archive_dir!r})"
+        return f"Settings(client_id=***, api_key=***, database_url={self.database_url!r}, raw_archive_dir={self.raw_archive_dir!r}, cors_origins={self.cors_origins!r})"
 
 
 def load_settings(*, require_api: bool = True) -> Settings:
@@ -40,4 +42,10 @@ def load_settings(*, require_api: bool = True) -> Settings:
         api_key=api_key,
         database_url=os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL,
         raw_archive_dir=os.environ.get("RAW_ARCHIVE_DIR") or DEFAULT_RAW_ARCHIVE_DIR,
+        cors_origins=_origins(os.environ.get("CORS_ORIGINS") or DEFAULT_CORS_ORIGINS),
     )
+
+
+def _origins(value: str) -> tuple[str, ...]:
+    """Comma-separated list of allowed browser origins, e.g. the deployed dashboard URL."""
+    return tuple(origin.strip() for origin in value.split(",") if origin.strip())

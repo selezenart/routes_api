@@ -68,6 +68,7 @@ cd dashboard && npm run gen:api && npm test && npm run build
 | `DB_CLIENT_ID`, `DB_API_KEY` | DB API Marketplace credentials (collector only) | none |
 | `DATABASE_URL` | SQLAlchemy URL | `sqlite:///tracker.db` |
 | `RAW_ARCHIVE_DIR` | Folder for gzip raw API responses | `data/raw` |
+| `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated | `http://localhost:5173` |
 | `VITE_API_URL` | API base URL for the dashboard | `http://localhost:8000` |
 
 ## Data source and license

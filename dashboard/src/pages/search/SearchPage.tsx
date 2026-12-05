@@ -1,4 +1,95 @@
-// Placeholder: week 5, task B.
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { api, ApiError, type ConnectionQuery, type ConnectionSearch } from '../../api/client'
+import ConnectionResults from '../../components/connection/ConnectionResults'
+import SaveSearch from './SaveSearch'
+import SearchForm, { type StationOption } from './SearchForm'
+import { fromParams, toParams } from './queryParams'
+import './search.css'
+
+type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; data: T }
+
+const messageOf = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong.')
+
 export default function SearchPage() {
-  return <h1>Find a reliable connection</h1>
+  const [params, setParams] = useSearchParams()
+  const key = params.toString()
+  const query = fromParams(params)
+  const [stations, setStations] = useState<Load<StationOption[]>>({ status: 'loading' })
+  const [result, setResult] = useState<Load<ConnectionSearch>>({ status: 'loading' })
+  const [stationTry, setStationTry] = useState(0)
+  const [searchTry, setSearchTry] = useState(0)
+
+  useEffect(() => {
+    const ctl = new AbortController()
+    api
+      .stations({}, ctl.signal)
+      .then((r) => {
+        const list = r.stations.map((s) => ({ eva: s.eva, name: s.name }))
+        list.sort((a, b) => a.name.localeCompare(b.name, 'de'))
+        setStations({ status: 'done', data: list })
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) setStations({ status: 'error', message: messageOf(e) })
+      })
+    return () => ctl.abort()
+  }, [stationTry])
+
+  useEffect(() => {
+    if (!query) return
+    const ctl = new AbortController()
+    setResult({ status: 'loading' })
+    api
+      .connections(query, ctl.signal)
+      .then((data) => setResult({ status: 'done', data }))
+      .catch((e) => {
+        if (!ctl.signal.aborted) setResult({ status: 'error', message: messageOf(e) })
+      })
+    return () => ctl.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, searchTry])
+
+  function submit(q: ConnectionQuery) {
+    const next = toParams(q)
+    if (next.toString() === key) setSearchTry((n) => n + 1)
+    else setParams(next)
+  }
+
+  return (
+    <div className="search-page">
+      <h1>Find a reliable connection</h1>
+      <p>Pick two stations and a time. Options are ranked by expected arrival, using past delays.</p>
+
+      {stations.status === 'loading' && <p>Loading stations...</p>}
+      {stations.status === 'error' && (
+        <div role="alert" className="search-error">
+          <p>{`Could not load stations: ${stations.message}`}</p>
+          <button type="button" onClick={() => { setStations({ status: 'loading' }); setStationTry((n) => n + 1) }}>
+            Retry
+          </button>
+        </div>
+      )}
+      {stations.status === 'done' && (
+        <SearchForm key={key} stations={stations.data} initial={query} onSubmit={submit} />
+      )}
+
+      <section aria-live="polite" aria-label="Results">
+        {query && result.status === 'loading' && <p>Searching...</p>}
+        {query && result.status === 'error' && (
+          <div role="alert" className="search-error">
+            <p>{result.message}</p>
+            <button type="button" onClick={() => setSearchTry((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+        {query && result.status === 'done' && (
+          <>
+            <ConnectionResults data={result.data} />
+            <SaveSearch key={key} query={query} fromName={result.data.from_name} toName={result.data.to_name} />
+          </>
+        )}
+      </section>
+    </div>
+  )
 }

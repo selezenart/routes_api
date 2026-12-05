@@ -397,6 +397,44 @@
             "description": "Day type; default: today"
           },
           {
+            "name": "via_eva",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required stop: transfer there or pass it directly",
+              "title": "Via Eva"
+            },
+            "description": "Required stop: transfer there or pass it directly"
+          },
+          {
+            "name": "max_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 1440,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest planned travel time",
+              "title": "Max Minutes"
+            },
+            "description": "Longest planned travel time"
+          },
+          {
             "name": "from",
             "in": "query",
             "required": false,
