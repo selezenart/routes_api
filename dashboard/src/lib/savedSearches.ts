@@ -4,11 +4,19 @@ import type { ConnectionQuery } from '../api/client'
 
 export const STORAGE_KEY = 'bahn-tracker:saved-searches:v1'
 
+/** Station names at save time, so the list shows the route even after a rename. */
+export interface RouteNames {
+  from: string
+  to: string
+  via?: string
+}
+
 export interface SavedSearch {
   id: string
   name: string
   query: ConnectionQuery
   savedAt: string
+  names?: RouteNames // missing in entries saved before names were stored
 }
 
 function isSaved(value: unknown): value is SavedSearch {
@@ -51,12 +59,13 @@ export function defaultName(fromName: string, toName: string, query: ConnectionQ
 }
 
 /** Returns the saved entry, or null if storage is unavailable. Newest first. */
-export function saveSearch(query: ConnectionQuery, name: string): SavedSearch | null {
+export function saveSearch(query: ConnectionQuery, name: string, names?: RouteNames): SavedSearch | null {
   const id =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const entry: SavedSearch = { id, name: name.trim() || 'Saved search', query, savedAt: new Date().toISOString() }
+  if (names) entry.names = names
   return write([entry, ...listSearches()]) ? entry : null
 }
 

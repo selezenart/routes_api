@@ -88,7 +88,7 @@ describe('SearchPage', () => {
     await user.type(screen.getByLabelText('History from'), '2026-11-10')
     await user.type(screen.getByLabelText('History to'), '2026-11-01')
     await user.click(screen.getByRole('button', { name: 'Search' }))
-    expect(screen.getByText(/whole number of minutes/i)).toBeInTheDocument()
+    expect(screen.getByText(/whole minutes from 1 to 1440/i)).toBeInTheDocument()
     expect(screen.getByText(/start must not be after/i)).toBeInTheDocument()
     expect(connectionCalls(spy)).toHaveLength(0)
   })
@@ -104,7 +104,7 @@ describe('SearchPage', () => {
     await user.clear(screen.getByLabelText('Depart after'))
     await user.type(screen.getByLabelText('Depart after'), '08:00')
     await user.click(screen.getByRole('button', { name: 'Search' }))
-    await screen.findByText(/Based on 12 observed runs between/)
+    await screen.findByText(/Each leg shows how many observed runs/)
     expect(screen.getByTestId('loc').textContent).toBe('/?from=8000105&to=8000207&at=08%3A00&day=weekend')
     const q = connectionCalls(spy)[0].searchParams
     expect(q.get('from_eva')).toBe('8000105')
@@ -115,7 +115,7 @@ describe('SearchPage', () => {
   it('runs a search from URL params and fills the form', async () => {
     const spy = mockFetch(() => Response.json(result()))
     renderPage('/?from=8000105&to=8000207&at=08%3A00&day=weekday&via=8000001&max=120&start=2026-11-01&end=2026-11-20')
-    await screen.findByText(/Based on 12 observed runs/)
+    await screen.findByText(/Each leg shows how many observed runs/)
     const q = connectionCalls(spy)[0].searchParams
     expect(Object.fromEntries(q)).toEqual({
       from_eva: '8000105', to_eva: '8000207', depart_after: '08:00', day: 'weekday',
@@ -168,7 +168,7 @@ describe('SearchPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Unknown station')
     fail = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await screen.findByText(/Based on 12 observed runs/)
+    await screen.findByText(/Each leg shows how many observed runs/)
     expect(connectionCalls(spy)).toHaveLength(2)
   })
 
@@ -182,7 +182,7 @@ describe('SearchPage', () => {
     mockFetch(() => Response.json(result()))
     const user = userEvent.setup()
     renderPage('/?from=8000105&to=8000207&at=08%3A00&day=weekday')
-    await screen.findByText(/Based on 12 observed runs/)
+    await screen.findByText(/Each leg shows how many observed runs/)
     expect(screen.getByLabelText('Name')).toHaveValue('Frankfurt Hbf -> Köln Hbf, 08:00, weekday')
     await user.click(screen.getByRole('button', { name: 'Save search' }))
     await waitFor(() => expect(listSearches()).toHaveLength(1))
@@ -196,7 +196,7 @@ describe('SearchPage', () => {
     })
     const user = userEvent.setup()
     renderPage('/?from=8000105&to=8000207&at=08%3A00')
-    await screen.findByText(/Based on 12 observed runs/)
+    await screen.findByText(/Each leg shows how many observed runs/)
     await user.click(screen.getByRole('button', { name: 'Save search' }))
     expect(screen.getByText(/could not save/i)).toBeInTheDocument()
     expect(screen.getByText(/08:00 -> 09:10/)).toBeInTheDocument()

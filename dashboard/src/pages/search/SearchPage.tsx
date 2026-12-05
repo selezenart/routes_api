@@ -8,6 +8,7 @@ import { fromParams, toParams } from './queryParams'
 import './search.css'
 
 type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; data: T }
+type Settled<T> = Exclude<Load<T>, { status: 'loading' }>
 
 const messageOf = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong.')
 
@@ -16,7 +17,7 @@ export default function SearchPage() {
   const key = params.toString()
   const query = fromParams(params)
   const [stations, setStations] = useState<Load<StationOption[]>>({ status: 'loading' })
-  const [result, setResult] = useState<Load<ConnectionSearch>>({ status: 'loading' })
+  const [settled, setSettled] = useState<{ request: string; load: Settled<ConnectionSearch> } | null>(null)
   const [stationTry, setStationTry] = useState(0)
   const [searchTry, setSearchTry] = useState(0)
 
@@ -35,19 +36,25 @@ export default function SearchPage() {
     return () => ctl.abort()
   }, [stationTry])
 
+  // Each result remembers the request it answers; "loading" = no result for the current one yet.
+  const request = `${key}#${searchTry}`
+  const result: Load<ConnectionSearch> =
+    settled?.request === request ? settled.load : { status: 'loading' }
+
   useEffect(() => {
-    if (!query) return
+    const q = fromParams(new URLSearchParams(key))
+    if (!q) return
     const ctl = new AbortController()
-    setResult({ status: 'loading' })
     api
-      .connections(query, ctl.signal)
-      .then((data) => setResult({ status: 'done', data }))
+      .connections(q, ctl.signal)
+      .then((data) => {
+        if (!ctl.signal.aborted) setSettled({ request, load: { status: 'done', data } })
+      })
       .catch((e) => {
-        if (!ctl.signal.aborted) setResult({ status: 'error', message: messageOf(e) })
+        if (!ctl.signal.aborted) setSettled({ request, load: { status: 'error', message: messageOf(e) } })
       })
     return () => ctl.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, searchTry])
+  }, [key, request])
 
   function submit(q: ConnectionQuery) {
     const next = toParams(q)
@@ -74,6 +81,11 @@ export default function SearchPage() {
       )}
 
       <section aria-live="polite" aria-label="Results">
+        {!query && key !== '' && (
+          <p role="alert" className="search-error">
+            These search parameters are not valid. Pick the stations and time again.
+          </p>
+        )}
         {query && result.status === 'loading' && <p>Searching...</p>}
         {query && result.status === 'error' && (
           <div role="alert" className="search-error">
@@ -86,7 +98,17 @@ export default function SearchPage() {
         {query && result.status === 'done' && (
           <>
             <ConnectionResults data={result.data} />
-            <SaveSearch key={key} query={query} fromName={result.data.from_name} toName={result.data.to_name} />
+            <SaveSearch
+              key={key}
+              query={query}
+              fromName={result.data.from_name}
+              toName={result.data.to_name}
+              viaName={
+                stations.status === 'done'
+                  ? stations.data.find((s) => s.eva === query.via_eva)?.name
+                  : undefined
+              }
+            />
           </>
         )}
       </section>

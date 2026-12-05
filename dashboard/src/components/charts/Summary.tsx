@@ -1,4 +1,4 @@
-import { minutes, percent } from './format'
+import { minutesValue as minutes, percent } from '../../lib/format'
 
 interface Numbers {
   stops: number

@@ -36,6 +36,6 @@ describe('ConnectionCard', () => {
     expect(screen.getByText(/1 transfer/)).toBeInTheDocument()
     expect(screen.getByText(/7 min to change/)).toBeInTheDocument()
     expect(screen.getByText(/13% chance of missing/)).toBeInTheDocument()
-    expect(screen.getAllByText(/n\/a/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/–/).length).toBeGreaterThan(0)
   })
 })

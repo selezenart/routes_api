@@ -58,3 +58,18 @@ describe('savedSearches', () => {
     expect(() => renameSearch('1', 'n')).not.toThrow()
   })
 })
+
+describe('station names', () => {
+  it('stores route names with the search and keeps old entries without names readable', () => {
+    const q = { from_eva: '8000261', to_eva: '8000284', depart_after: '08:00', via_eva: '8000260' }
+    saveSearch(q, 'Morning', { from: 'München Hbf', to: 'Nürnberg Hbf', via: 'Würzburg Hbf' })
+    const legacy = [{ id: 'old', name: 'Old', query: q, savedAt: '2026-11-01T00:00:00Z' }]
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...stored, ...legacy]))
+
+    const [saved, old] = listSearches()
+
+    expect(saved.names).toEqual({ from: 'München Hbf', to: 'Nürnberg Hbf', via: 'Würzburg Hbf' })
+    expect(old.names).toBeUndefined()
+  })
+})

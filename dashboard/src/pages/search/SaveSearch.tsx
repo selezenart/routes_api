@@ -7,10 +7,11 @@ interface Props {
   query: ConnectionQuery
   fromName: string
   toName: string
+  viaName?: string
 }
 
 /** Name field + save button. Keyed by the query so the default name follows the search. */
-export default function SaveSearch({ query, fromName, toName }: Props) {
+export default function SaveSearch({ query, fromName, toName, viaName }: Props) {
   const [name, setName] = useState(defaultName(fromName, toName, query))
   const [result, setResult] = useState<'saved' | 'failed' | null>(null)
 
@@ -21,7 +22,7 @@ export default function SaveSearch({ query, fromName, toName }: Props) {
           <label htmlFor="save-name">Name</label>
           <input id="save-name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
-        <button type="button" onClick={() => setResult(saveSearch(query, name) ? 'saved' : 'failed')}>
+        <button type="button" onClick={() => setResult(saveSearch(query, name, { from: fromName, to: toName, ...(viaName ? { via: viaName } : {}) }) ? 'saved' : 'failed')}>
           Save search
         </button>
       </div>

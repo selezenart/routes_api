@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { ConnectionQuery, DayType } from '../../api/client'
-import { isTime, todayDayType } from './queryParams'
+import { berlinNow, isMaxMinutes, isTime, todayDayType } from './queryParams'
 
 export interface StationOption {
   eva: string
@@ -13,17 +13,13 @@ interface Props {
   onSubmit: (query: ConnectionQuery) => void
 }
 
-function nowTime(): string {
-  const d = new Date()
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
 
 /** Search form. Remounted (keyed) when the URL query changes, so it always mirrors the URL. */
 export default function SearchForm({ stations, initial, onSubmit }: Props) {
   const [from, setFrom] = useState(initial?.from_eva ?? '')
   const [to, setTo] = useState(initial?.to_eva ?? '')
   const [via, setVia] = useState(initial?.via_eva ?? '')
-  const [at, setAt] = useState(initial?.depart_after ?? nowTime())
+  const [at, setAt] = useState(initial?.depart_after ?? berlinNow().time)
   const [day, setDay] = useState<DayType>(initial?.day ?? todayDayType())
   const [max, setMax] = useState(initial?.max_minutes?.toString() ?? '')
   const [start, setStart] = useState(initial?.from ?? '')
@@ -37,7 +33,7 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
     if (!from) errors.from = 'Choose a start station.'
     if (!to) errors.to = 'Choose a destination.'
     if (!isTime(at)) errors.at = 'Enter a time as HH:MM.'
-    if (max !== '' && !(/^\d+$/.test(max) && Number(max) > 0)) errors.max = 'Enter a whole number of minutes, 1 or more.'
+    if (max !== '' && !isMaxMinutes(max)) errors.max = 'Enter whole minutes from 1 to 1440.'
     if (start && end && start > end) errors.period = 'The history start must not be after its end.'
   }
 
@@ -46,7 +42,7 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
     setSubmitted(true)
     const bad =
       !from || !to || from === to || !isTime(at) || (via !== '' && (via === from || via === to)) ||
-      (max !== '' && !(/^\d+$/.test(max) && Number(max) > 0)) || (start !== '' && end !== '' && start > end)
+      (max !== '' && !isMaxMinutes(max)) || (start !== '' && end !== '' && start > end)
     if (bad) return
     const q: ConnectionQuery = { from_eva: from, to_eva: to, depart_after: at, day }
     if (via) q.via_eva = via

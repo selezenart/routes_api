@@ -52,7 +52,7 @@ describe('StationsPage', () => {
     await screen.findByRole('table')
     expect(names()).toEqual(['Zulu', 'Alpha', 'Mid'])
     expect(screen.getByText('9.3')).toBeInTheDocument()
-    expect(screen.getAllByText('80 %').length).toBe(2)
+    expect(screen.getAllByText('80%').length).toBe(2)
     expect(screen.getAllByText('–').length).toBe(2) // null share and null delay
     expect(screen.getByRole('columnheader', { name: 'Avg delay (min)' })).toHaveAttribute('aria-sort', 'descending')
     expect(screen.getByText(/under 6 minutes late/)).toBeInTheDocument()
@@ -130,7 +130,7 @@ describe('StationPage', () => {
     renderAt('/stations/8000105')
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Frankfurt(Main)Hbf')
     expect(screen.getByText('321')).toBeInTheDocument()
-    expect(screen.getByText('83 %')).toBeInTheDocument()
+    expect(screen.getByText('83%')).toBeInTheDocument()
     expect(screen.getByText('3.5')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'ICE 512' })).toHaveAttribute('href', '/lines/ICE%20512')
     const table = screen.getByRole('table', { name: /by hour of day/i })

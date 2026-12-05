@@ -69,3 +69,20 @@ describe('SavedPage', () => {
     expect(screen.getByText(/nothing saved/i)).toBeInTheDocument()
   })
 })
+
+describe('SavedPage route line', () => {
+  it('shows the stations even after the search was renamed, EVA numbers for old entries', () => {
+    const q = { from_eva: '8000261', to_eva: '8000284', depart_after: '08:00', via_eva: '8000260' }
+    saveSearch(q, 'Renamed', { from: 'München Hbf', to: 'Nürnberg Hbf', via: 'Würzburg Hbf' })
+    saveSearch({ from_eva: '8000157', to_eva: '8000096', depart_after: '07:00' }, 'Old style')
+
+    render(
+      <MemoryRouter>
+        <SavedPage />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText(/München Hbf → Nürnberg Hbf via Würzburg Hbf/)).toBeInTheDocument()
+    expect(screen.getByText(/8000157 → 8000096/)).toBeInTheDocument()
+  })
+})

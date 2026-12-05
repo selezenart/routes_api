@@ -1,5 +1,5 @@
 import type { ConnectionOption } from '../../api/client'
-import { duration, minutes, pct, plural } from './format'
+import { duration, minutes, percent as pct, plural } from '../../lib/format'
 import './connection.css'
 
 interface Props {

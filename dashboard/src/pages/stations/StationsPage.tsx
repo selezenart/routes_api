@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type StationStats } from '../../api/client'
-import { minutes, percent } from '../../components/charts/format'
+import { minutesValue as minutes, percent } from '../../lib/format'
 import PeriodPicker from '../../components/charts/PeriodPicker'
 import { periodQuery, usePeriod } from '../../components/charts/period'
 import { ErrorBox, Loading } from '../../components/charts/Status'

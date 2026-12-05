@@ -1,14 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { deleteSearch, listSearches, renameSearch, type SavedSearch } from '../../lib/savedSearches'
 import { toParams } from '../search/queryParams'
 import './saved.css'
 
+function route(s: SavedSearch): string {
+  const q = s.query
+  const line = `${s.names?.from ?? q.from_eva} → ${s.names?.to ?? q.to_eva}`
+  return q.via_eva ? `${line} via ${s.names?.via ?? q.via_eva}` : line
+}
+
 function describe(s: SavedSearch): string {
   const q = s.query
   const parts = [q.depart_after, q.day ?? 'weekday']
   if (q.max_minutes) parts.push(`max ${q.max_minutes} min`)
-  if (q.via_eva) parts.push('with via station')
   return parts.join(', ')
 }
 
@@ -18,6 +23,13 @@ export default function SavedPage() {
   const [draft, setDraft] = useState('')
 
   const refresh = () => setItems(listSearches())
+
+  // Another tab saved or deleted a search: show the current list.
+  useEffect(() => {
+    const onStorage = () => setItems(listSearches())
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   function rename(e: FormEvent, id: string) {
     e.preventDefault()
@@ -49,6 +61,7 @@ export default function SavedPage() {
                     <strong>{s.name}</strong>
                   </p>
                 )}
+                <p className="saved-route">{route(s)}</p>
                 <p className="saved-meta">{describe(s)}</p>
               </div>
               <div className="saved-actions">

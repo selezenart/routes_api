@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom'
 import { api, ApiError } from '../../api/client'
 import DelayByHourChart from '../../components/charts/DelayByHourChart'
-import { minutes, percent } from '../../components/charts/format'
+import { minutesValue as minutes, percent } from '../../lib/format'
 import PeriodPicker from '../../components/charts/PeriodPicker'
 import { periodQuery, usePeriod } from '../../components/charts/period'
 import { ErrorBox, Loading } from '../../components/charts/Status'
