@@ -1,31 +1,59 @@
 # Bahn Delay Tracker
 
+[![CI](https://github.com/selezenart/routes_api/actions/workflows/ci.yml/badge.svg)](https://github.com/selezenart/routes_api/actions/workflows/ci.yml)
+[![Collect](https://github.com/selezenart/routes_api/actions/workflows/collect.yml/badge.svg)](https://github.com/selezenart/routes_api/actions/workflows/collect.yml)
+
 Finds the **most reliable** train connection between German stations, based on real delays
 recorded from Deutsche Bahn, and shows how punctual stations and lines really are.
 
+**Live demo:** [bahn-delay-tracker.vercel.app](https://bahn-delay-tracker.vercel.app) ·
+API docs: [bahn-delay-tracker-api.vercel.app/docs](https://bahn-delay-tracker-api.vercel.app/docs)
+
 It started in 2021 as a Django route finder that searched hand-entered cities and trains with a
 depth-first search. That idea now runs on real data: a collector records every arrival and
-departure at a set of stations, and the search ranks connections by how late they usually are,
-not just by the timetable. (The original Django app is in the git history.)
+departure at seven stations in southern Germany, and the search ranks connections by how late
+they usually are, not just by the timetable. (The original Django app is in the git history.)
+
+![Connection search: options ranked by expected arrival, with on-time chance and transfer risk](docs/screenshots/search.jpg)
 
 ## Features
 
 - **Reliable connection search.** Direct trains and connections with one change, ranked by
   expected arrival including typical delay. Each option shows its on-time chance and, for
   changes, how often the first train arrived too late to make it. Optional required stop and
-  maximum travel time.
+  maximum travel time. Searches can be saved in the browser.
 - **Delay statistics.** Per station, line and hour of day: average delay, on-time share
-  (under 6 minutes, DB's own definition) and cancellations.
-- **Continuous collection.** Planned timetables hourly, changes every 3 minutes, retries with
-  backoff, raw responses archived so data can be re-parsed.
-- **Dashboard.** React + TypeScript single-page app on top of the API.
+  (under 6 minutes, DB's own definition) and cancellations. Only stops the collector actually
+  saw at or after their planned time count, so gaps in collection never look punctual.
+- **Continuous collection.** Planned timetables and the change feed for every station, retries
+  with backoff, one failing station never stops the others.
+- **Dashboard.** React + TypeScript single-page app on top of the API, with API types generated
+  from the OpenAPI spec.
 
-## Architecture
+| Station page | All stations |
+|---|---|
+| ![Delay by hour of day at Frankfurt (Main) Hbf](docs/screenshots/station.jpg) | ![Stations ranked by average delay](docs/screenshots/stations.jpg) |
 
+## How it works
+
+```mermaid
+flowchart LR
+    DB["DB Timetables API<br/>(XML)"] -->|"plan + changes<br/>every 5 min"| C["Collector<br/>GitHub Actions"]
+    C -->|"merge, upsert"| PG[("PostgreSQL<br/>Neon")]
+    PG --> API["FastAPI<br/>stats + /connections<br/>Vercel"]
+    API -->|"JSON (OpenAPI)"| UI["React dashboard<br/>Vercel"]
 ```
-DB Timetables API ──> collector (APScheduler) ──> PostgreSQL ──> FastAPI ──> React dashboard
-                           └── raw XML archive (gzip)
-```
+
+1. **Collect.** For each station the collector fetches the planned timetable around now and the
+   full change feed, merges them into one row per train stop (planned and latest time,
+   platform, cancellation) and upserts it into PostgreSQL.
+2. **Aggregate.** Delay, Berlin hour and weekday are precomputed per stop, so stats are plain
+   SQL `GROUP BY`s that give the same result on SQLite (tests) and PostgreSQL.
+3. **Search.** Trains are linked across stations by DB's trip id. Every observed run of a line
+   between two stations at the same planned time becomes a "service" with its own delay
+   history. A depth-first search over the station graph finds direct and one-change options;
+   each is scored by expected arrival delay, including the chance of missing the change and the
+   wait for the next train.
 
 | Part | Path | Stack |
 |---|---|---|
@@ -33,7 +61,22 @@ DB Timetables API ──> collector (APScheduler) ──> PostgreSQL ──> Fas
 | Database | `tracker/db/` | PostgreSQL, SQLAlchemy 2, Alembic |
 | Stats + search API | `tracker/api/`, `tracker/routing/` | FastAPI, Pydantic |
 | Dashboard | `dashboard/` | React 19, TypeScript, Vite, Recharts |
-| Ops | `docker-compose.yml`, `.github/workflows/` | Docker, GitHub Actions |
+| Ops | `.github/workflows/`, `vercel.json`, `docker-compose.yml` | GitHub Actions, Vercel, Docker |
+
+## Deployment
+
+Runs without a server, on free tiers:
+
+| Part | Where | Notes |
+|---|---|---|
+| Dashboard | Vercel project from `dashboard/` | `VITE_API_URL` points at the API |
+| API | Vercel project from the repo root (`app.py`, region `fra1`) | `DATABASE_URL`, `CORS_ORIGINS` |
+| Database | Neon Postgres (Vercel Marketplace) | migrations with `alembic upgrade head` |
+| Collector | GitHub Actions, [`collect.yml`](.github/workflows/collect.yml) every 5 minutes | secrets `DB_CLIENT_ID`, `DB_API_KEY`, `DATABASE_URL` |
+
+GitHub runs schedules late at busy times; the change feed looks two hours back, so a late run
+still catches up. For a fully self-hosted setup, `docker compose up -d` runs the whole stack
+(PostgreSQL, migrations, collector, API) on any machine.
 
 ## Run locally
 
@@ -61,14 +104,19 @@ python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 cd dashboard && npm run gen:api && npm test && npm run build
 ```
 
+Tests never call the real API: they run on hand-written and recorded XML responses. CI checks
+Python tests with an 80% coverage gate, the dashboard tests and build, and that the OpenAPI spec
+and the generated TypeScript types are up to date.
+
 ## Configuration
 
 | Variable | Purpose | Default |
 |---|---|---|
 | `DB_CLIENT_ID`, `DB_API_KEY` | DB API Marketplace credentials (collector only) | none |
-| `DATABASE_URL` | SQLAlchemy URL | `sqlite:///tracker.db` |
-| `RAW_ARCHIVE_DIR` | Folder for gzip raw API responses | `data/raw` |
+| `DATABASE_URL` | SQLAlchemy URL; `postgres://` URLs from Neon or Supabase work as is | `sqlite:///tracker.db` |
+| `RAW_ARCHIVE_DIR` | Folder for gzip raw API responses, `off` to disable | `data/raw` |
 | `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated | `http://localhost:5173` |
+| `POSTGRES_PASSWORD` | Password of the local Docker database (compose only) | none, required |
 | `VITE_API_URL` | API base URL for the dashboard | `http://localhost:8000` |
 
 ## Data source and license
