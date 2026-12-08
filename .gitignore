@@ -292,3 +292,6 @@ Thumbs.db
 # Delay tracker local data
 tracker.db
 data/
+.vercel
+.env*
+!.env.example

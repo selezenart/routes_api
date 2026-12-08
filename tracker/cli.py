@@ -60,7 +60,8 @@ def main(
             client = TimetablesClient(settings.client_id, settings.api_key)
         collecting = args.command == "collect"
         if collecting and archive_dir is None:
-            archive_dir = Path(load_settings(require_api=False).raw_archive_dir)
+            folder = load_settings(require_api=False).raw_archive_dir
+            archive_dir = Path(folder) if folder else None
         if (getattr(args, "save", False) or collecting) and session_factory is None:
             url = load_settings(require_api=False).database_url
             engine = make_engine(url)
