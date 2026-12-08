@@ -42,7 +42,7 @@ Node 24, plus a free API key from [developers.deutschebahn.com](https://develope
 with the Timetables API subscribed.
 
 ```bash
-cp .env.example .env        # fill in DB_CLIENT_ID and DB_API_KEY
+cp .env.example .env        # fill in DB_CLIENT_ID, DB_API_KEY and POSTGRES_PASSWORD
 mkdir -p data               # raw archive; on Linux make it writable for uid 1000
 docker compose up -d        # PostgreSQL, migrations, collector, API on :8000
 cd dashboard && npm ci && npm run dev    # dashboard on :5173
