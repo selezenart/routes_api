@@ -1,0 +1,1151 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bahn Delay Tracker API",
+    "description": "Delay statistics from Deutsche Bahn Timetables data.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness check",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stations": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "All stations, worst delay first",
+        "operationId": "stations_stations_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (Europe/Berlin), inclusive",
+              "title": "From"
+            },
+            "description": "First day (Europe/Berlin), inclusive"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (Europe/Berlin), inclusive",
+              "title": "To"
+            },
+            "description": "Last day (Europe/Berlin), inclusive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/stations/{eva}": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "One station: by hour and worst lines",
+        "operationId": "station_detail_stations__eva__get",
+        "parameters": [
+          {
+            "name": "eva",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Eva"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (Europe/Berlin), inclusive",
+              "title": "From"
+            },
+            "description": "First day (Europe/Berlin), inclusive"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (Europe/Berlin), inclusive",
+              "title": "To"
+            },
+            "description": "Last day (Europe/Berlin), inclusive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lines": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "All lines, worst delay first",
+        "operationId": "lines_lines_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (Europe/Berlin), inclusive",
+              "title": "From"
+            },
+            "description": "First day (Europe/Berlin), inclusive"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (Europe/Berlin), inclusive",
+              "title": "To"
+            },
+            "description": "Last day (Europe/Berlin), inclusive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/lines/{line}": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "One line: by station and hour",
+        "operationId": "line_detail_lines__line__get",
+        "parameters": [
+          {
+            "name": "line",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Line"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (Europe/Berlin), inclusive",
+              "title": "From"
+            },
+            "description": "First day (Europe/Berlin), inclusive"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (Europe/Berlin), inclusive",
+              "title": "To"
+            },
+            "description": "Last day (Europe/Berlin), inclusive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections": {
+      "get": {
+        "tags": [
+          "connections"
+        ],
+        "summary": "Most reliable connections between two stations",
+        "operationId": "connections_connections_get",
+        "parameters": [
+          {
+            "name": "from_eva",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Start station EVA number",
+              "title": "From Eva"
+            },
+            "description": "Start station EVA number"
+          },
+          {
+            "name": "to_eva",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Destination station EVA number",
+              "title": "To Eva"
+            },
+            "description": "Destination station EVA number"
+          },
+          {
+            "name": "depart_after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Earliest departure, HH:MM Europe/Berlin",
+              "title": "Depart After"
+            },
+            "description": "Earliest departure, HH:MM Europe/Berlin"
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "weekday",
+                    "weekend"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Day type; default: today",
+              "title": "Day"
+            },
+            "description": "Day type; default: today"
+          },
+          {
+            "name": "via_eva",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required stop: transfer there or pass it directly",
+              "title": "Via Eva"
+            },
+            "description": "Required stop: transfer there or pass it directly"
+          },
+          {
+            "name": "max_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 1440,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Longest planned travel time",
+              "title": "Max Minutes"
+            },
+            "description": "Longest planned travel time"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (Europe/Berlin), inclusive",
+              "title": "From"
+            },
+            "description": "First day (Europe/Berlin), inclusive"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (Europe/Berlin), inclusive",
+              "title": "To"
+            },
+            "description": "Last day (Europe/Berlin), inclusive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionSearch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ConnectionLeg": {
+        "properties": {
+          "line": {
+            "type": "string",
+            "title": "Line"
+          },
+          "from_eva": {
+            "type": "string",
+            "title": "From Eva"
+          },
+          "from_name": {
+            "type": "string",
+            "title": "From Name"
+          },
+          "to_eva": {
+            "type": "string",
+            "title": "To Eva"
+          },
+          "to_name": {
+            "type": "string",
+            "title": "To Name"
+          },
+          "departure": {
+            "type": "string",
+            "title": "Departure",
+            "description": "Planned departure at from_eva, HH:MM Europe/Berlin"
+          },
+          "arrival": {
+            "type": "string",
+            "title": "Arrival",
+            "description": "Planned arrival at to_eva, HH:MM Europe/Berlin"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs",
+            "description": "Observed past runs this leg is based on (at least 3)"
+          },
+          "avg_arrival_delay_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Arrival Delay Minutes",
+            "description": "Mean arrival delay of runs that ran"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Share of runs that ran and arrived under 6 min late"
+          },
+          "cancelled_share": {
+            "type": "number",
+            "title": "Cancelled Share",
+            "description": "Share of runs cancelled on this leg"
+          }
+        },
+        "type": "object",
+        "required": [
+          "line",
+          "from_eva",
+          "from_name",
+          "to_eva",
+          "to_name",
+          "departure",
+          "arrival",
+          "runs",
+          "avg_arrival_delay_minutes",
+          "on_time_share",
+          "cancelled_share"
+        ],
+        "title": "ConnectionLeg"
+      },
+      "ConnectionOption": {
+        "properties": {
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionLeg"
+            },
+            "type": "array",
+            "title": "Legs"
+          },
+          "transfers": {
+            "type": "integer",
+            "title": "Transfers"
+          },
+          "transfer_minutes": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Transfer Minutes",
+            "description": "Planned slack at each transfer station, 5 to 120 minutes"
+          },
+          "planned_departure": {
+            "type": "string",
+            "title": "Planned Departure"
+          },
+          "planned_arrival": {
+            "type": "string",
+            "title": "Planned Arrival"
+          },
+          "planned_duration_minutes": {
+            "type": "integer",
+            "title": "Planned Duration Minutes"
+          },
+          "missed_transfer_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missed Transfer Share",
+            "description": "Share of first-leg runs too late for the transfer; null for direct trains"
+          },
+          "expected_arrival_delay_minutes": {
+            "type": "number",
+            "title": "Expected Arrival Delay Minutes",
+            "description": "Expected delay at the destination: after a missed transfer, the wait for the next train; for a cancelled train, a flat 60-minute penalty"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Chance to reach the destination under 6 min late"
+          }
+        },
+        "type": "object",
+        "required": [
+          "legs",
+          "transfers",
+          "transfer_minutes",
+          "planned_departure",
+          "planned_arrival",
+          "planned_duration_minutes",
+          "missed_transfer_share",
+          "expected_arrival_delay_minutes",
+          "on_time_share"
+        ],
+        "title": "ConnectionOption"
+      },
+      "ConnectionSearch": {
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/Period",
+            "description": "History used for the numbers"
+          },
+          "from_eva": {
+            "type": "string",
+            "title": "From Eva"
+          },
+          "from_name": {
+            "type": "string",
+            "title": "From Name"
+          },
+          "to_eva": {
+            "type": "string",
+            "title": "To Eva"
+          },
+          "to_name": {
+            "type": "string",
+            "title": "To Name"
+          },
+          "depart_after": {
+            "type": "string",
+            "title": "Depart After",
+            "description": "HH:MM Europe/Berlin; options depart within 3 hours after. Trains after midnight use the same day type"
+          },
+          "day_type": {
+            "type": "string",
+            "enum": [
+              "weekday",
+              "weekend"
+            ],
+            "title": "Day Type"
+          },
+          "via_eva": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Eva",
+            "description": "Required stop: transfer there, or a direct train passing it"
+          },
+          "max_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Minutes",
+            "description": "Longest planned travel time allowed"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionOption"
+            },
+            "type": "array",
+            "title": "Options",
+            "description": "Best first (earliest expected arrival), at most 3"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Why options is empty, if it is"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "from_eva",
+          "from_name",
+          "to_eva",
+          "to_name",
+          "depart_after",
+          "day_type",
+          "options"
+        ],
+        "title": "ConnectionSearch"
+      },
+      "DelaySummary": {
+        "properties": {
+          "stops": {
+            "type": "integer",
+            "title": "Stops",
+            "description": "Stop events counted, cancelled ones included"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Share of non-cancelled stops under 6 minutes late, 0..1; null if none"
+          },
+          "avg_delay_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Delay Minutes",
+            "description": "Mean delay of non-cancelled stops; null if none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stops",
+          "cancelled",
+          "on_time_share",
+          "avg_delay_minutes"
+        ],
+        "title": "DelaySummary"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HourStats": {
+        "properties": {
+          "stops": {
+            "type": "integer",
+            "title": "Stops",
+            "description": "Stop events counted, cancelled ones included"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Share of non-cancelled stops under 6 minutes late, 0..1; null if none"
+          },
+          "avg_delay_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Delay Minutes",
+            "description": "Mean delay of non-cancelled stops; null if none"
+          },
+          "hour": {
+            "type": "integer",
+            "maximum": 23.0,
+            "minimum": 0.0,
+            "title": "Hour",
+            "description": "Hour of day in Europe/Berlin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stops",
+          "cancelled",
+          "on_time_share",
+          "avg_delay_minutes",
+          "hour"
+        ],
+        "title": "HourStats"
+      },
+      "LineDetail": {
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/DelaySummary"
+          },
+          "by_station": {
+            "items": {
+              "$ref": "#/components/schemas/StationStats"
+            },
+            "type": "array",
+            "title": "By Station",
+            "description": "Highest avg delay first"
+          },
+          "by_hour": {
+            "items": {
+              "$ref": "#/components/schemas/HourStats"
+            },
+            "type": "array",
+            "title": "By Hour"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "line",
+          "summary",
+          "by_station",
+          "by_hour"
+        ],
+        "title": "LineDetail"
+      },
+      "LineList": {
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineStats"
+            },
+            "type": "array",
+            "title": "Lines",
+            "description": "Highest avg delay first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "lines"
+        ],
+        "title": "LineList"
+      },
+      "LineStats": {
+        "properties": {
+          "stops": {
+            "type": "integer",
+            "title": "Stops",
+            "description": "Stop events counted, cancelled ones included"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Share of non-cancelled stops under 6 minutes late, 0..1; null if none"
+          },
+          "avg_delay_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Delay Minutes",
+            "description": "Mean delay of non-cancelled stops; null if none"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line",
+            "description": "Line as on the board, e.g. \"RE8\" or \"ICE 512\""
+          }
+        },
+        "type": "object",
+        "required": [
+          "stops",
+          "cancelled",
+          "on_time_share",
+          "avg_delay_minutes",
+          "line"
+        ],
+        "title": "LineStats"
+      },
+      "Period": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "title": "Start",
+            "description": "First day, Europe/Berlin, inclusive"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "title": "End",
+            "description": "Last day, Europe/Berlin, inclusive"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "Period"
+      },
+      "StationDetail": {
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "station": {
+            "$ref": "#/components/schemas/StationStats"
+          },
+          "by_hour": {
+            "items": {
+              "$ref": "#/components/schemas/HourStats"
+            },
+            "type": "array",
+            "title": "By Hour",
+            "description": "Only hours that have stops, ascending"
+          },
+          "worst_lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineStats"
+            },
+            "type": "array",
+            "title": "Worst Lines",
+            "description": "Highest avg delay first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "station",
+          "by_hour",
+          "worst_lines"
+        ],
+        "title": "StationDetail"
+      },
+      "StationList": {
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "stations": {
+            "items": {
+              "$ref": "#/components/schemas/StationStats"
+            },
+            "type": "array",
+            "title": "Stations",
+            "description": "Highest avg delay first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "stations"
+        ],
+        "title": "StationList"
+      },
+      "StationStats": {
+        "properties": {
+          "stops": {
+            "type": "integer",
+            "title": "Stops",
+            "description": "Stop events counted, cancelled ones included"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "on_time_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Time Share",
+            "description": "Share of non-cancelled stops under 6 minutes late, 0..1; null if none"
+          },
+          "avg_delay_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Delay Minutes",
+            "description": "Mean delay of non-cancelled stops; null if none"
+          },
+          "eva": {
+            "type": "string",
+            "title": "Eva"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stops",
+          "cancelled",
+          "on_time_share",
+          "avg_delay_minutes",
+          "eva",
+          "name"
+        ],
+        "title": "StationStats"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

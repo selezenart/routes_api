@@ -1,74 +1,81 @@
-# Train Route Finder
+# Bahn Delay Tracker
 
-A Django web app that finds train journeys between two cities. You add cities and trains, then ask for a trip from A to B. The app searches every possible connection, keeps the ones that pass through the cities you require and fit your time limit, and lists them from fastest to slowest.
+Finds the **most reliable** train connection between German stations, based on real delays
+recorded from Deutsche Bahn, and shows how punctual stations and lines really are.
+
+It started in 2021 as a Django route finder that searched hand-entered cities and trains with a
+depth-first search. That idea now runs on real data: a collector records every arrival and
+departure at a set of stations, and the search ranks connections by how late they usually are,
+not just by the timetable. (The original Django app is in the git history.)
 
 ## Features
 
-- **Route search.** The rail network is modelled as a directed graph (cities are nodes, trains are edges). A depth-first search lists every path from start to destination that visits no city twice.
-- **Filters.** You can require stopovers in specific cities and set a maximum total travel time.
-- **Ranking.** Matching routes are sorted by total duration.
-- **Saved routes.** A found journey can be stored as a named route. Saved routes can be listed and opened again.
-- **Data management.** Create, view, update and delete pages for cities and trains. Validation stops a train from departing and arriving at the same city, and stops the same city and country pair from being added twice.
+- **Reliable connection search.** Direct trains and connections with one change, ranked by
+  expected arrival including typical delay. Each option shows its on-time chance and, for
+  changes, how often the first train arrived too late to make it. Optional required stop and
+  maximum travel time.
+- **Delay statistics.** Per station, line and hour of day: average delay, on-time share
+  (under 6 minutes, DB's own definition) and cancellations.
+- **Continuous collection.** Planned timetables hourly, changes every 3 minutes, retries with
+  backoff, raw responses archived so data can be re-parsed.
+- **Dashboard.** React + TypeScript single-page app on top of the API.
 
-## Tech stack
-
-Python · Django 3.1 · SQLite (local) · PostgreSQL-ready (`dj-database-url`, `psycopg2`) · Gunicorn · WhiteNoise
-
-## Project structure
+## Architecture
 
 ```
-src/
-├── travel/   # project settings, root URLs, search and save views
-├── cities/   # City model + CRUD
-├── trains/   # Train model + CRUD
-└── routes/   # Route model, search form, graph search (utils.py)
+DB Timetables API ──> collector (APScheduler) ──> PostgreSQL ──> FastAPI ──> React dashboard
+                           └── raw XML archive (gzip)
 ```
 
-The search logic lives in [`src/routes/utils.py`](src/routes/utils.py).
+| Part | Path | Stack |
+|---|---|---|
+| Collector | `tracker/collector/` | Python 3.12, httpx, APScheduler, defusedxml |
+| Database | `tracker/db/` | PostgreSQL, SQLAlchemy 2, Alembic |
+| Stats + search API | `tracker/api/`, `tracker/routing/` | FastAPI, Pydantic |
+| Dashboard | `dashboard/` | React 19, TypeScript, Vite, Recharts |
+| Ops | `docker-compose.yml`, `.github/workflows/` | Docker, GitHub Actions |
 
 ## Run locally
 
+Needs Docker (Docker Desktop or [Colima](https://github.com/abiosoft/colima)), Python 3.12 and
+Node 24, plus a free API key from [developers.deutschebahn.com](https://developers.deutschebahn.com/)
+with the Timetables API subscribed.
+
 ```bash
-git clone https://github.com/selezenart/routes_api.git
-cd routes_api
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cd src
-python manage.py migrate
-python manage.py createsuperuser   # optional, for /admin
-DJANGO_DEBUG=1 python manage.py runserver
+cp .env.example .env        # fill in DB_CLIENT_ID, DB_API_KEY and POSTGRES_PASSWORD
+mkdir -p data               # raw archive; on Linux make it writable for uid 1000
+docker compose up -d        # PostgreSQL, migrations, collector, API on :8000
+cd dashboard && npm ci && npm run dev    # dashboard on :5173
 ```
 
-Then open http://127.0.0.1:8000. Add a few cities and trains, then search for a route.
+API docs: http://localhost:8000/docs
+
+## Development
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest --cov                              # offline, no API key needed
+.venv/bin/python -m tracker.cli stations "Heilbronn Hbf"
+.venv/bin/python -m tracker.cli delays --eva 8000157
+.venv/bin/python -m tracker.api.openapi_export > dashboard/openapi.json
+cd dashboard && npm run gen:api && npm test && npm run build
+```
 
 ## Configuration
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `DJANGO_SECRET_KEY` | Secret key, which must be set in production | insecure key, for development only |
-| `DJANGO_DEBUG` | Set to `1` to turn on debug mode | off |
-| `DJANGO_ALLOWED_HOSTS` | Comma-separated host names | `localhost,127.0.0.1` |
-| `DATABASE_URL` | Database URL, e.g. PostgreSQL | local SQLite |
+| `DB_CLIENT_ID`, `DB_API_KEY` | DB API Marketplace credentials (collector only) | none |
+| `DATABASE_URL` | SQLAlchemy URL | `sqlite:///tracker.db` |
+| `RAW_ARCHIVE_DIR` | Folder for gzip raw API responses | `data/raw` |
+| `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated | `http://localhost:5173` |
+| `VITE_API_URL` | API base URL for the dashboard | `http://localhost:8000` |
 
-## Delay tracker (in progress)
+## Data source and license
 
-`tracker/` is a new part of this repo that records real Deutsche Bahn delays from the official [Timetables API](https://developers.deutschebahn.com/). It will grow into a FastAPI service that ranks connections by expected delay, reusing the graph search idea above. The Django app in `src/` is unchanged.
-
-```bash
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env          # then fill in DB_CLIENT_ID and DB_API_KEY
-python -m tracker.cli stations "Heilbronn Hbf"    # find a station's EVA number
-python -m tracker.cli delays --eva 8000157        # current delays at Heilbronn Hbf
-python -m tracker.cli delays --save               # same, and store them in the database
-pytest --cov                                      # tests run offline, no API key needed
-```
-
-`delays --save` writes to a local SQLite file by default. For PostgreSQL, run `docker compose up -d db` and set `DATABASE_URL` in `.env`.
-
-### Data source and license
-
-Timetable and delay data comes from the [Deutsche Bahn Timetables API](https://developers.deutschebahn.com/) (© Deutsche Bahn / DB InfraGO AG), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Timetable and delay data comes from the [Deutsche Bahn Timetables API](https://developers.deutschebahn.com/)
+(© Deutsche Bahn / DB InfraGO AG), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 - `tracker/tests/fixtures/recorded/` holds API responses saved unchanged.
-- Delay figures shown by the tracker are derived from that data (merged, aggregated). Deutsche Bahn does not endorse this project.
+- Delay figures shown by the tracker are derived from that data (merged, aggregated).
+  Deutsche Bahn does not endorse this project.

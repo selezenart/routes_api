@@ -1,0 +1,16 @@
+# Only the API is deployed from the repo root; the dashboard is its own Vercel project.
+.venv
+.git
+.github
+.claude
+CLAUDE.md
+dashboard
+data
+tracker/tests
+tracker.db
+**/__pycache__
+*.pyc
+build
+*.egg-info
+Dockerfile
+docker-compose.yml

@@ -1,0 +1,16 @@
+.env*
+!.env.example
+.venv
+.git
+data/
+tracker.db
+__pycache__
+**/__pycache__
+*.pyc
+build/
+*.egg-info
+**/*.egg-info
+dashboard/
+.claude/
+CLAUDE.md
+tracker/tests/
