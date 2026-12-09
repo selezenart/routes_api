@@ -2,14 +2,19 @@
 
 Pipeline: load observed past stop events in the period, link them into leg runs by trip id
 (same trip, earlier stop order at A than at B), group runs into services (line, A, B, planned
-departure time of day, day type), then search the station graph for direct and one-transfer
-connections (DFS over stations, as in the original route finder in src/routes/utils.py).
+departure time of day, day type), then search the station graph for direct connections and
+connections with up to two changes (DFS over stations, as in the original route finder in
+src/routes/utils.py). A leg that rides through a station already used by the chain (the
+destination, an earlier change, the start) is dropped: nobody travels past the goal and back.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from datetime import UTC, datetime, time
 from typing import Literal
 
@@ -23,6 +28,7 @@ from tracker.stations import STATIONS
 
 MIN_TRANSFER_MINUTES = 5
 MAX_TRANSFER_MINUTES = 120  # longer waits are not a sensible transfer
+MAX_TRANSFERS = 2
 MIN_RUNS = 3  # services seen fewer times are too thin to rank on
 WINDOW_HOURS = 3
 MISSED_TRANSFER_PENALTY_MINUTES = 60  # when no later train to wait for is known
@@ -43,6 +49,7 @@ class Run:
     departure: datetime
     arrival: datetime
     arrival_delay: int | None  # None: cancelled at A or B
+    passed: tuple[str, ...] = ()  # collected stations the trip stops at between A and B
 
 
 @dataclass
@@ -58,6 +65,7 @@ class Service:
     delays: list[int] = field(default_factory=list)  # arrival delays of runs that ran
     cancelled: int = 0
     trips: set[str] = field(default_factory=set)
+    passed: set[str] = field(default_factory=set)  # stations any run stopped at between A and B
 
     @property
     def runs(self) -> int:
@@ -137,16 +145,22 @@ def load_runs(session: Session, start: datetime, end: datetime, now: datetime) -
         for i, (order_a, a) in enumerate(stops):
             if a.planned_departure is None:
                 continue
+            between: list[str] = []  # evas of the stops after A and before the current B
             for order_b, b in stops[i + 1:]:
-                if order_b == order_a or b.eva == a.eva or b.planned_arrival is None:
-                    continue
-                dep, arr = _berlin(a.planned_departure), _berlin(b.planned_arrival)
-                if arr.astimezone(UTC) <= dep.astimezone(UTC):
-                    continue
-                delay = None
-                if not (a.cancelled or b.cancelled):
-                    delay = _minutes(b.planned_arrival, b.changed_arrival)
-                runs.append(Run(trip, a.line or b.line or "?", a.eva, b.eva, dep, arr, delay))
+                run = None
+                if not (order_b == order_a or b.eva == a.eva or b.planned_arrival is None):
+                    dep, arr = _berlin(a.planned_departure), _berlin(b.planned_arrival)
+                    if arr.astimezone(UTC) > dep.astimezone(UTC):
+                        delay = None
+                        if not (a.cancelled or b.cancelled):
+                            delay = _minutes(b.planned_arrival, b.changed_arrival)
+                        passed = tuple(between)
+                        if a.eva in passed or b.eva in passed:
+                            passed = tuple(e for e in passed if e not in (a.eva, b.eva))
+                        run = Run(trip, a.line or b.line or "?", a.eva, b.eva, dep, arr, delay, passed)
+                if run is not None:
+                    runs.append(run)
+                between.append(b.eva)
     return runs
 
 
@@ -165,6 +179,7 @@ def build_services(runs: list[Run]) -> list[Service]:
             service = services[key] = Service(run.line, run.from_eva, run.to_eva, dep_min,
                                               duration, key[-1])
         service.trips.add(run.trip)
+        service.passed.update(run.passed)
         if run.arrival_delay is None:
             service.cancelled += 1
         else:
@@ -177,28 +192,76 @@ def _slack(first: Service, second: Service) -> int:
     return (second.dep_min - first.arr_min) % DAY
 
 
+class _Leaving:
+    """Services leaving one station, sorted by departure, for range lookups by time of day."""
+
+    def __init__(self) -> None:
+        self.items: list[Service] = []
+        self.keys: list[int] = []
+        self.by_target: dict[str, tuple[list[Service], list[int]]] = {}
+
+    def add_all(self, services: list[Service]) -> None:
+        self.items = sorted(services, key=lambda s: s.dep_min)
+        self.keys = [s.dep_min for s in self.items]
+        targets: dict[str, list[Service]] = defaultdict(list)
+        for s in self.items:
+            targets[s.to_eva].append(s)
+        self.by_target = {t: (v, [s.dep_min for s in v]) for t, v in targets.items()}
+
+    def within(self, lo: int, span: int, to_eva: str | None = None) -> Iterator[Service]:
+        """Services departing at minute ``lo`` .. ``lo + span`` (inclusive, wraps at midnight)."""
+        if to_eva is None:
+            items, keys = self.items, self.keys
+        else:
+            items, keys = self.by_target.get(to_eva, ([], []))
+        lo %= DAY
+        hi = lo + span
+        yield from items[bisect_left(keys, lo):bisect_right(keys, min(hi, DAY - 1))]
+        if hi >= DAY:
+            yield from items[:bisect_right(keys, hi - DAY)]
+
+
 def _chains(
     services: list[Service], from_eva: str, to_eva: str, rel_start: int, max_transfers: int
 ) -> list[list[Service]]:
-    """DFS over stations: every leg chain from ``from_eva`` to ``to_eva``, never revisiting."""
-    leaving: dict[str, list[Service]] = defaultdict(list)
+    """DFS over stations: every leg chain from ``from_eva`` to ``to_eva``.
+
+    No station is visited twice and no leg rides through a station the chain already used or
+    the destination; no train is boarded twice. Slack and the departure window are applied with
+    sorted-time lookups, and the last allowed leg only looks at services into ``to_eva``, so
+    21 stations with dozens of services per pair stay fast.
+    """
+    by_station: dict[str, list[Service]] = defaultdict(list)
     for s in services:
-        leaving[s.from_eva].append(s)
+        by_station[s.from_eva].append(s)
+    leaving: dict[str, _Leaving] = {}
+    for eva, group in by_station.items():
+        leaving[eva] = _Leaving()
+        leaving[eva].add_all(group)
 
     found: list[list[Service]] = []
 
     def walk(station: str, visited: set[str], chain: list[Service]) -> None:
-        for s in leaving[station]:
-            if chain:
-                if not MIN_TRANSFER_MINUTES <= _slack(chain[-1], s) <= MAX_TRANSFER_MINUTES:
-                    continue
-                if chain[-1].trips & s.trips:  # same train: stay on board, that is direct
-                    continue
-            elif (s.dep_min - rel_start) % DAY >= WINDOW_HOURS * 60:
+        lv = leaving.get(station)
+        if lv is None:
+            return
+        last_leg = len(chain) >= max_transfers
+        target = to_eva if last_leg else None
+        if chain:
+            candidates = lv.within(chain[-1].arr_min + MIN_TRANSFER_MINUTES,
+                                   MAX_TRANSFER_MINUTES - MIN_TRANSFER_MINUTES, target)
+        else:
+            candidates = lv.within(rel_start, WINDOW_HOURS * 60 - 1, target)
+        for s in candidates:
+            if s.to_eva in visited or s.passed & (visited | {to_eva}):
+                continue
+            if any(s.to_eva in c.passed for c in chain):  # riding on to a station an earlier leg passed
+                continue
+            if any(c.trips & s.trips for c in chain):  # same train again: stay on board instead
                 continue
             if s.to_eva == to_eva:
                 found.append([*chain, s])
-            elif s.to_eva not in visited and len(chain) < max_transfers:
+            elif not last_leg:
                 walk(s.to_eva, visited | {s.to_eva}, [*chain, s])
 
     walk(from_eva, {from_eva}, [])
@@ -246,39 +309,74 @@ def _leg(s: Service) -> ConnectionLeg:
 
 @dataclass
 class Scored:
-    option: ConnectionOption
+    """Numbers of one chain; the pydantic option is only built when someone asks for it."""
+
+    chain: list[Service]
+    slacks: list[int]
+    duration: int
+    miss: float | None  # chance of missing at least one change
+    expected: float  # expected arrival delay, minutes
     expected_arrival: float  # minutes after depart_after, so midnight crossings sort right
     on_time: float
     depart_offset: int = 0  # minutes after depart_after
 
+    @property
+    def transfers(self) -> int:
+        return len(self.chain) - 1
 
-def score(index: ServiceIndex, chain: list[Service], rel_start: int) -> Scored:
-    """Numbers for one direct or one-transfer chain.
+    @cached_property
+    def option(self) -> ConnectionOption:
+        first = self.chain[0]
+        return ConnectionOption(
+            legs=[_leg(s) for s in self.chain], transfers=self.transfers, transfer_minutes=self.slacks,
+            planned_departure=_hm(first.dep_min), planned_arrival=_hm(first.dep_min + self.duration),
+            planned_duration_minutes=self.duration,
+            missed_transfer_share=None if self.miss is None else round(self.miss, 3),
+            expected_arrival_delay_minutes=round(self.expected, 1), on_time_share=round(self.on_time, 3),
+        )
 
-    Independence is assumed: a miss on the first leg and a delay or cancellation on the second
-    leg are treated as unrelated, so on_time_share = (1 - miss) * second leg on_time_share.
-    Missing the transfer costs the wait for the next later service (or the penalty).
+
+def score(
+    index: ServiceIndex, chain: list[Service], rel_start: int,
+    cache: dict[tuple[int, int], float] | None = None,
+) -> Scored:
+    """Numbers for one chain of one to three legs.
+
+    Independence is assumed: a miss at one change and the delays on other legs are unrelated.
+    Change i is missed with chance miss_i (first leg cancelled or later than the slack minus
+    MIN_TRANSFER_MINUTES). missed_transfer_share = 1 - prod(1 - miss_i) and
+    on_time_share = prod(1 - miss_i) * last leg on_time_share.
+    Expected delay, folded from the last change backwards: a miss costs the wait for the next
+    catchable later service on that leg's (from, to, day type), else the penalty. Behind the last
+    change that is the whole answer; behind an earlier change the trip is assumed to then
+    follow the last leg's own expected lateness (simple approximation, further misses after a
+    miss are ignored).
     """
     first, last = chain[0], chain[-1]
-    miss: float | None = None
-    slacks: list[int] = []
-    expected, on_time = last.expected_delay, last.on_time_share
-    if len(chain) == 2:
-        slack = _slack(first, last)
-        slacks = [slack]
-        late = first.cancelled + sum(d > slack - MIN_TRANSFER_MINUTES for d in first.delays)
-        miss = late / first.runs
-        expected = (1 - miss) * expected + miss * _miss_cost(index, first, last)
-        on_time *= 1 - miss
+    slacks = [_slack(a, b) for a, b in zip(chain, chain[1:])]
+    misses = [
+        (a.cancelled + sum(d > slack - MIN_TRANSFER_MINUTES for d in a.delays)) / a.runs
+        for a, slack in zip(chain, slacks)
+    ]
+    expected = last.expected_delay
+    for n in range(len(misses) - 1, -1, -1):
+        key = (id(chain[n]), id(chain[n + 1]))
+        if cache is None:
+            cost = _miss_cost(index, chain[n], chain[n + 1])
+        else:  # ids are stable while ``services`` lives; the cache lives for one search only
+            cost = cache.get(key)
+            if cost is None:
+                cost = cache[key] = _miss_cost(index, chain[n], chain[n + 1])
+        if n < len(misses) - 1:
+            cost += last.expected_delay
+        expected = (1 - misses[n]) * expected + misses[n] * cost
+    caught = 1.0
+    for m in misses:
+        caught *= 1 - m
+    on_time = caught * last.on_time_share
     duration = sum(s.duration for s in chain) + sum(slacks)
-    option = ConnectionOption(
-        legs=[_leg(s) for s in chain], transfers=len(chain) - 1, transfer_minutes=slacks,
-        planned_departure=_hm(first.dep_min), planned_arrival=_hm(first.dep_min + duration),
-        planned_duration_minutes=duration,
-        missed_transfer_share=None if miss is None else round(miss, 3),
-        expected_arrival_delay_minutes=round(expected, 1), on_time_share=round(on_time, 3),
-    )
-    return Scored(option, (first.dep_min - rel_start) % DAY + duration + expected, on_time,
+    return Scored(chain, slacks, duration, 1 - caught if misses else None, expected,
+                  (first.dep_min - rel_start) % DAY + duration + expected, on_time,
                   (first.dep_min - rel_start) % DAY)
 
 
@@ -302,19 +400,18 @@ def search_connections(
     Ranked by expected arrival (planned arrival + expected delay), ties by higher on_time_share.
     Only stops observed at or after their planned time count (as in tracker/db/stats.py).
     Services with fewer than MIN_RUNS observed runs are ignored. Per last-leg service and
-    transfer station only the best chain is kept, so one second train cannot fill the list.
+    change stations only the best chain is kept, so one second train cannot fill the list.
     Services leaving after midnight inside the window still use the requested ``day_type``.
     Transfers wait between MIN_TRANSFER_MINUTES and MAX_TRANSFER_MINUTES (planned slack).
-    ``via_eva`` keeps options that transfer there, or direct trains whose trip also stops there
-    between the two stations (ValueError if it equals either end). ``max_minutes`` drops options
+    ``via_eva`` keeps options that change there, or whose train stops there between a leg's
+    two stations (ValueError if it equals either end). ``max_minutes`` drops options
     with a longer planned duration before ranking.
     """
-    if max_transfers > 1:
-        raise ValueError("only direct and one-transfer connections are supported")
+    if not 0 <= max_transfers <= MAX_TRANSFERS:
+        raise ValueError(f"max_transfers must be 0..{MAX_TRANSFERS}")
     if via_eva is not None and via_eva in (from_eva, to_eva):
         raise ValueError("via_eva must differ from from_eva and to_eva")
     runs = load_runs(session, start, end, now)
-    via_trips = _via_trips(runs, from_eva, to_eva, via_eva) if via_eva else set()
     services = [
         s for s in build_services(runs)
         if s.day_type == day_type and s.runs >= MIN_RUNS
@@ -322,34 +419,35 @@ def search_connections(
     index = index_services(services)
     rel_start = depart_after.hour * 60 + depart_after.minute
     best: dict[tuple, Scored] = {}
+    cache: dict[tuple[int, int], float] = {}
     for chain in _chains(services, from_eva, to_eva, rel_start, max_transfers):
-        if via_eva is not None and not _passes_via(chain, via_eva, via_trips):
+        if via_eva is not None and not _passes_via(chain, via_eva):
             continue
-        sc = score(index, chain, rel_start)
-        if max_minutes is not None and sc.option.planned_duration_minutes > max_minutes:
+        sc = score(index, chain, rel_start, cache)
+        if max_minutes is not None and sc.duration > max_minutes:
             continue
         # one train must not fill the list: keep the best way to reach each last-leg service
-        key = (id(chain[-1]), chain[0].to_eva if len(chain) == 2 else None)
+        key = (id(chain[-1]), tuple(s.to_eva for s in chain[:-1]))
         if key not in best or _better(sc, best[key]):
             best[key] = sc
-    scored = sorted(best.values(), key=lambda sc: (sc.expected_arrival, -sc.on_time, sc.option.transfers))
+    # same first train, same changes, same planned arrival: the last train is interchangeable
+    merged: dict[tuple, Scored] = {}
+    for sc in best.values():
+        key = (id(sc.chain[0]), tuple(c.to_eva for c in sc.chain[:-1]),
+               (sc.chain[0].dep_min + sc.duration) % DAY)
+        old = merged.get(key)
+        if old is None or (-sc.on_time, sc.expected, sc.transfers) < (-old.on_time, old.expected, old.transfers):
+            merged[key] = sc
+    scored = sorted(merged.values(), key=lambda sc: (sc.expected_arrival, -sc.on_time, sc.transfers))
     return [sc.option for sc in scored[:limit]]
 
 
-def _via_trips(runs: list[Run], from_eva: str, to_eva: str, via_eva: str) -> set[str]:
-    """Trips that stop at ``via_eva`` after ``from_eva`` and before ``to_eva``."""
-    before = {r.trip for r in runs if r.from_eva == from_eva and r.to_eva == via_eva}
-    after = {r.trip for r in runs if r.from_eva == via_eva and r.to_eva == to_eva}
-    return before & after
-
-
-def _passes_via(chain: list[Service], via_eva: str, via_trips: set[str]) -> bool:
-    if len(chain) == 2:
-        return chain[0].to_eva == via_eva
-    return bool(chain[0].trips & via_trips)
+def _passes_via(chain: list[Service], via_eva: str) -> bool:
+    """Via is a change station, or some leg's trip stops there on the way."""
+    return any(leg.to_eva == via_eva for leg in chain[:-1]) or any(via_eva in leg.passed for leg in chain)
 
 
 def _better(new: Scored, old: Scored) -> bool:
     """Same last leg and transfer station: higher on_time, then later first departure, then fewer transfers."""
-    return (new.on_time, new.depart_offset, -new.option.transfers) > (
-        old.on_time, old.depart_offset, -old.option.transfers)
+    return (new.on_time, new.depart_offset, -new.transfers) > (
+        old.on_time, old.depart_offset, -old.transfers)

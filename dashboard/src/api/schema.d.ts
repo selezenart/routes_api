@@ -201,7 +201,7 @@ export interface components {
             transfers: number;
             /**
              * Transfer Minutes
-             * @description Planned slack at each transfer station, 5 to 120 minutes
+             * @description Planned slack at each transfer station (one per change), 5 to 120 minutes
              */
             transfer_minutes: number[];
             /** Planned Departure */
@@ -212,7 +212,7 @@ export interface components {
             planned_duration_minutes: number;
             /**
              * Missed Transfer Share
-             * @description Share of first-leg runs too late for the transfer; null for direct trains
+             * @description Chance of missing at least one change (changes treated as independent); null for direct trains
              */
             missed_transfer_share: number | null;
             /**
@@ -258,6 +258,12 @@ export interface components {
              * @description Longest planned travel time allowed
              */
             max_minutes?: number | null;
+            /**
+             * Max Transfers
+             * @description Most changes an option may have
+             * @default 1
+             */
+            max_transfers: number;
             /**
              * Options
              * @description Best first (earliest expected arrival), at most 3
@@ -629,6 +635,8 @@ export interface operations {
                 via_eva?: string | null;
                 /** @description Longest planned travel time */
                 max_minutes?: number | null;
+                /** @description Most changes an option may have */
+                max_transfers?: number;
                 /** @description First day (Europe/Berlin), inclusive */
                 from?: string | null;
                 /** @description Last day (Europe/Berlin), inclusive */

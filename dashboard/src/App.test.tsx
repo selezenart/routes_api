@@ -31,3 +31,12 @@ describe('App shell', () => {
     expect(screen.getByText('Page not found.')).toBeInTheDocument()
   })
 })
+
+describe('disclaimer', () => {
+  it('says on every page that figures are predictions and points to the official DB apps', () => {
+    renderAt('/stations')
+    const footer = screen.getByRole('contentinfo')
+    expect(footer).toHaveTextContent(/not a guarantee/i)
+    expect(footer).toHaveTextContent(/DB Navigator/)
+  })
+})

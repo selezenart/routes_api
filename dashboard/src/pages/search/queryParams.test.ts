@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { berlinNow, fromParams, isMaxMinutes, todayDayType } from './queryParams'
+import { berlinNow, earlierTime, fromParams, laterTime, isMaxMinutes, todayDayType, toParams } from './queryParams'
 
 const params = (s: string) => new URLSearchParams(s)
 
@@ -49,5 +49,40 @@ describe('fromParams', () => {
     ['same stations', 'from=8000261&to=8000261&at=08:00'],
   ])('rejects %s so the page can say the link is not valid', (_, query) => {
     expect(fromParams(params(query))).toBeNull()
+  })
+})
+
+describe('changes param', () => {
+  const base = 'from=8000261&to=8000284&at=08:00'
+
+  it('reads 0..2 and omits 1 when writing', () => {
+    expect(fromParams(params(`${base}&changes=0`))?.max_transfers).toBe(0)
+    expect(fromParams(params(`${base}&changes=2`))?.max_transfers).toBe(2)
+    expect(fromParams(params(base))?.max_transfers).toBeUndefined()
+    const q = fromParams(params(`${base}&changes=2`))!
+    expect(toParams(q).get('changes')).toBe('2')
+    expect(toParams({ ...q, max_transfers: 1 }).has('changes')).toBe(false)
+    expect(toParams({ ...q, max_transfers: 0 }).get('changes')).toBe('0')
+  })
+
+  it('rejects anything else', () => {
+    for (const bad of ['3', '-1', 'x', '1.5', '']) {
+      const v = fromParams(params(`${base}&changes=${bad}`))
+      if (bad === '') expect(v).not.toBeNull()
+      else expect(v).toBeNull()
+    }
+  })
+})
+
+describe('time stepping', () => {
+  it('later is one minute after the last departure, null past 23:59', () => {
+    expect(laterTime('08:59')).toBe('09:00')
+    expect(laterTime('23:58')).toBe('23:59')
+    expect(laterTime('23:59')).toBeNull()
+  })
+
+  it('earlier is 3 h before, floored at 00:00', () => {
+    expect(earlierTime('08:30')).toBe('05:30')
+    expect(earlierTime('01:10')).toBe('00:00')
   })
 })

@@ -36,7 +36,10 @@ export default function App() {
         Data: <a href="https://developers.deutschebahn.com/">Deutsche Bahn Timetables API</a> (© DB
         InfraGO AG), licensed under{' '}
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Delay figures are derived
-        from that data. Deutsche Bahn does not endorse this project.
+        from that data. Deutsche Bahn does not endorse this project. Connection ratings are
+        predictions from past delays, not a guarantee, and this site does not replace the official{' '}
+        <a href="https://www.bahn.de/service/mobile/db-navigator">DB Navigator</a> app or bahn.de for
+        live journey information.
       </footer>
     </div>
   )

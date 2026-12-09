@@ -21,7 +21,7 @@ const leg = {
 const result = (over: Partial<ConnectionSearch> = {}): ConnectionSearch => ({
   period: { start: '2026-11-01', end: '2026-11-28' },
   from_eva: '8000105', from_name: 'Frankfurt Hbf', to_eva: '8000207', to_name: 'Köln Hbf',
-  depart_after: '08:00', day_type: 'weekday',
+  depart_after: '08:00', day_type: 'weekday', max_transfers: 1,
   options: [{
     legs: [leg], transfers: 0, transfer_minutes: [], planned_departure: '08:00', planned_arrival: '09:10',
     planned_duration_minutes: 70, missed_transfer_share: null, expected_arrival_delay_minutes: 2, on_time_share: 0.9,
@@ -148,7 +148,7 @@ describe('SearchPage', () => {
     })))
     renderPage('/?from=8000105&to=8000207&at=08%3A00')
     expect(await screen.findByText(/9 min to change/)).toBeInTheDocument()
-    expect(screen.getByText(/10% chance of missing/)).toBeInTheDocument()
+    expect(screen.getByText(/10%/)).toBeInTheDocument()
     expect(screen.getByText('RE 8')).toBeInTheDocument()
   })
 
@@ -200,5 +200,76 @@ describe('SearchPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save search' }))
     expect(screen.getByText(/could not save/i)).toBeInTheDocument()
     expect(screen.getByText(/08:00 -> 09:10/)).toBeInTheDocument()
+  })
+
+  it('sends max_transfers and keeps changes in the URL', async () => {
+    const spy = mockFetch(() => Response.json(result()))
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findAllByRole('option', { name: 'Aachen Hbf' })
+    await user.selectOptions(screen.getByLabelText('From'), '8000105')
+    await user.selectOptions(screen.getByLabelText('To'), '8000207')
+    expect(screen.getByLabelText('Max. changes')).toHaveValue('1')
+    await user.selectOptions(screen.getByLabelText('Max. changes'), '2')
+    await user.clear(screen.getByLabelText('Depart after'))
+    await user.type(screen.getByLabelText('Depart after'), '08:00')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await screen.findByText(/Each leg shows how many observed runs/)
+    expect(screen.getByTestId('loc').textContent).toContain('changes=2')
+    expect(connectionCalls(spy)[0].searchParams.get('max_transfers')).toBe('2')
+    expect(screen.getByLabelText('Max. changes')).toHaveValue('2')
+  })
+
+  it('does not send max_transfers by default', async () => {
+    const spy = mockFetch(() => Response.json(result()))
+    renderPage('/?from=8000105&to=8000207&at=08%3A00')
+    await screen.findByText(/Each leg shows how many observed runs/)
+    expect(connectionCalls(spy)[0].searchParams.has('max_transfers')).toBe(false)
+  })
+
+  it('shows direct only from changes=0', async () => {
+    const spy = mockFetch(() => Response.json(result()))
+    renderPage('/?from=8000105&to=8000207&at=08%3A00&changes=0')
+    await screen.findByText(/Each leg shows how many observed runs/)
+    expect(connectionCalls(spy)[0].searchParams.get('max_transfers')).toBe('0')
+    expect(screen.getByLabelText('Max. changes')).toHaveValue('0')
+  })
+
+  it('rejects an invalid changes param', async () => {
+    renderPage('/?from=8000105&to=8000207&at=08%3A00&changes=5')
+    expect(await screen.findByText(/not valid/)).toBeInTheDocument()
+  })
+
+  it('Later and Earlier rerun with moved depart_after and keep other params', async () => {
+    let n = 0
+    const spy = mockFetch(() => {
+      const r = result()
+      // later searches only return departures at or after their depart_after
+      if (n++ > 0) r.options[0].planned_departure = '08:05'
+      return Response.json(r)
+    })
+    const user = userEvent.setup()
+    renderPage('/?from=8000105&to=8000207&at=08%3A00&day=weekend&changes=2')
+    await screen.findByText(/Each leg shows how many observed runs/)
+    await user.click(screen.getByRole('button', { name: /later connections/i }))
+    await waitFor(() => expect(connectionCalls(spy)).toHaveLength(2))
+    const loc = screen.getByTestId('loc').textContent!
+    expect(loc).toContain('at=08%3A01')
+    expect(loc).toContain('day=weekend')
+    expect(loc).toContain('changes=2')
+    expect(connectionCalls(spy)[1].searchParams.get('depart_after')).toBe('08:01')
+    await screen.findByText(/Each leg shows how many observed runs/)
+    await user.click(screen.getByRole('button', { name: /earlier/i }))
+    await waitFor(() => expect(connectionCalls(spy)).toHaveLength(3))
+    expect(connectionCalls(spy)[2].searchParams.get('depart_after')).toBe('05:05')
+  })
+
+  it('steps forward through an empty window', async () => {
+    const spy = mockFetch(() => Response.json(result({ options: [], message: 'none' })))
+    const user = userEvent.setup()
+    renderPage('/?from=8000105&to=8000207&at=08%3A00')
+    await user.click(await screen.findByRole('button', { name: /later connections/i }))
+    await waitFor(() => expect(connectionCalls(spy)).toHaveLength(2))
+    expect(connectionCalls(spy)[1].searchParams.get('depart_after')).toBe('11:00')
   })
 })

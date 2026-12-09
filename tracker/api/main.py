@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
@@ -13,6 +14,10 @@ from tracker.api.deps import BERLIN
 from tracker.api.routes import router
 from tracker.config import load_settings
 from tracker.db.session import make_engine, make_session_factory
+
+# one INFO line per DB API call would flood the logs of /internal/collect
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 _lazy_factory: sessionmaker[Session] | None = None
 
