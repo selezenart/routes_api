@@ -157,7 +157,7 @@ describe('StationPage', () => {
     mockFetch({ ...stationBody, by_hour: [], worst_lines: [] })
     renderAt('/stations/1')
     await screen.findByRole('heading', { level: 2, name: 'Worst lines' })
-    expect(screen.getByText(/no lines recorded/i)).toBeInTheDocument()
+    expect(screen.getByText(/no line has enough stops/i)).toBeInTheDocument()
     expect(screen.getByText(/no stops recorded/i)).toBeInTheDocument()
   })
 })

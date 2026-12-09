@@ -21,7 +21,7 @@ from tracker.api.schemas import (
     StationList,
     StationStats,
 )
-from tracker.db.stats import hour_stats, line_stats, station_stats
+from tracker.db.stats import MIN_STOPS_FOR_RANKING, hour_stats, line_stats, station_stats
 from tracker.routing.search import WINDOW_HOURS, search_connections
 from tracker.stations import STATIONS
 
@@ -74,13 +74,18 @@ def station_detail(eva: str, session: SessionDep, p: PeriodDep) -> StationDetail
         period=_period(p),
         station=station,
         by_hour=hour_stats(session, p.start, p.end, p.now, eva=eva),
-        worst_lines=line_stats(session, p.start, p.end, p.now, eva=eva, limit=5),
+        worst_lines=line_stats(
+            session, p.start, p.end, p.now, eva=eva, limit=5, min_stops=MIN_STOPS_FOR_RANKING
+        ),
     )
 
 
 @router.get("/lines", summary="All lines, worst delay first", tags=["stats"])
 def lines(session: SessionDep, p: PeriodDep) -> LineList:
-    return LineList(period=_period(p), lines=line_stats(session, p.start, p.end, p.now))
+    return LineList(
+        period=_period(p),
+        lines=line_stats(session, p.start, p.end, p.now, min_stops=MIN_STOPS_FOR_RANKING),
+    )
 
 
 @router.get("/lines/{line}", summary="One line: by station and hour", tags=["stats"])

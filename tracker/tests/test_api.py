@@ -525,9 +525,11 @@ def real_client(tmp_path):
     create_schema(engine)
     factory = make_session_factory(engine)
     with factory() as s:
-        # Stuttgart: seven lines (L0 late 0 .. L5 late 5, plus RE8 late 12 twice); Frankfurt: noise.
-        stuttgart = [_stop(f"s{i}", f"L{i}", late=i) for i in range(6)]
-        stuttgart += [_stop("s6", "RE8", late=10), _stop("s7", "RE8", late=14)]
+        # Stuttgart: L0..L5 (late 0..5) and RE8 (late 10/12/14), three stops each, plus one
+        # ICE 221 stop 99 min late (too few stops to rank). Frankfurt: noise.
+        stuttgart = [_stop(f"s{i}{k}", f"L{i}", late=i) for i in range(6) for k in range(3)]
+        stuttgart += [_stop("r1", "RE8", late=10), _stop("r2", "RE8", late=12), _stop("r3", "RE8", late=14)]
+        stuttgart += [_stop("x1", "ICE 221", late=99)]
         upsert_stops(s, EVA, "Stuttgart Hbf (stored)", stuttgart)
         upsert_stops(s, OTHER_EVA, "Frankfurt(Main)Hbf", [_stop("f1", "RE8", late=40), _stop("f2", "ICE 512", late=30)])
         s.execute(update(StopEvent).values(updated_at=NOW))  # observed after planned time
@@ -539,12 +541,18 @@ def real_client(tmp_path):
 def test_e2e_station_detail_filters_by_eva_and_limits_lines(real_client):
     body = real_client.get(f"/stations/{EVA}").json()
     assert body["station"]["name"] == "Stuttgart Hbf (stored)"
-    assert body["station"]["stops"] == 8  # Frankfurt stops do not leak in
-    assert body["by_hour"] == [{**body["by_hour"][0], "hour": 10, "stops": 8}]
+    assert body["station"]["stops"] == 22  # Frankfurt stops do not leak in
+    assert body["by_hour"] == [{**body["by_hour"][0], "hour": 10, "stops": 22}]
     lines = body["worst_lines"]
-    assert len(lines) == 5
-    assert lines[0]["line"] == "RE8" and lines[0]["stops"] == 2  # not 3: Frankfurt's RE8 excluded
+    assert [x["line"] for x in lines] == ["RE8", "L5", "L4", "L3", "L2"]  # ICE 221: 1 stop, not ranked
+    assert lines[0]["stops"] == 3  # not 4: Frankfurt's RE8 excluded
     assert lines[0]["avg_delay_minutes"] == 12.0
+
+
+def test_e2e_line_list_ranks_only_lines_with_enough_stops(real_client):
+    lines = [x["line"] for x in real_client.get("/lines").json()["lines"]]
+    assert lines[0] == "RE8"
+    assert "ICE 221" not in lines and "ICE 512" not in lines
 
 
 def test_e2e_station_list_names_and_order(real_client):
@@ -555,11 +563,12 @@ def test_e2e_station_list_names_and_order(real_client):
 
 def test_e2e_line_detail_summary_matches_line(real_client):
     body = real_client.get("/lines/RE8").json()
-    assert body["summary"]["stops"] == 3
-    assert body["summary"]["avg_delay_minutes"] == pytest.approx((10 + 14 + 40) / 3, abs=0.1)
-    assert sum(s["stops"] for s in body["by_station"]) == 3
+    assert body["summary"]["stops"] == 4
+    assert body["summary"]["avg_delay_minutes"] == pytest.approx((10 + 12 + 14 + 40) / 4, abs=0.1)
+    assert sum(s["stops"] for s in body["by_station"]) == 4
     assert {s["eva"] for s in body["by_station"]} == {EVA, OTHER_EVA}
-    assert body["by_hour"][0]["stops"] == 3
+    assert body["by_hour"][0]["stops"] == 4
+    assert real_client.get("/lines/ICE%20221").json()["summary"]["stops"] == 1  # direct lookup works
     assert real_client.get("/lines/ICE%20512").json()["summary"]["stops"] == 1
     assert real_client.get("/lines/NOPE").status_code == 404
 
