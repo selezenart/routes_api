@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, ApiError, type ConnectionQuery, type ConnectionSearch } from '../../api/client'
+import { api, ApiError, type ConnectionSearch } from '../../api/client'
 import ConnectionResults from '../../components/connection/ConnectionResults'
 import SaveSearch from './SaveSearch'
 import SearchForm, { type StationOption } from './SearchForm'
-import { fromParams, toParams } from './queryParams'
+import { fromParams, toParams, type SearchQuery } from './queryParams'
 import './search.css'
 
 type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; data: T }
@@ -56,10 +56,14 @@ export default function SearchPage() {
     return () => ctl.abort()
   }, [key, request])
 
-  function submit(q: ConnectionQuery) {
+  function submit(q: SearchQuery) {
     const next = toParams(q)
     if (next.toString() === key) setSearchTry((n) => n + 1)
     else setParams(next)
+  }
+
+  function moveTo(time: string) {
+    if (query) setParams(toParams({ ...query, depart_after: time }))
   }
 
   return (
@@ -97,7 +101,7 @@ export default function SearchPage() {
         )}
         {query && result.status === 'done' && (
           <>
-            <ConnectionResults data={result.data} />
+            <ConnectionResults data={result.data} departAfter={query.depart_after} onDepartAfter={moveTo} />
             <SaveSearch
               key={key}
               query={query}

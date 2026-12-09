@@ -124,6 +124,7 @@ def connections(
     day: Annotated[Literal["weekday", "weekend"] | None, Query(description="Day type; default: today")] = None,
     via_eva: Annotated[str | None, Query(description="Required stop: transfer there or pass it directly")] = None,
     max_minutes: Annotated[int | None, Query(ge=1, le=1440, description="Longest planned travel time")] = None,
+    max_transfers: Annotated[int, Query(ge=0, le=2, description="Most changes an option may have")] = 1,
 ) -> ConnectionSearch:
     for eva in (from_eva, to_eva, via_eva):
         if eva is not None and eva not in STATIONS:
@@ -139,7 +140,7 @@ def connections(
     day_type = day or ("weekend" if p.now.astimezone(BERLIN).weekday() >= 5 else "weekday")
     options = search_connections(
         session, from_eva, to_eva, depart, day_type, p.start, p.end, p.now,
-        via_eva=via_eva, max_minutes=max_minutes,
+        via_eva=via_eva, max_minutes=max_minutes, max_transfers=max_transfers,
     )
     message = None
     if not options:
@@ -148,7 +149,8 @@ def connections(
             f"No connection between {STATIONS[from_eva]} and {STATIONS[to_eva]} departing "
             f"{depart_after}-{end_hour:02d}:{depart.minute:02d}"
             f"{f' via {STATIONS[via_eva]}' if via_eva else ''}"
-            f"{f' within {max_minutes} min' if max_minutes else ''} on "
+            f"{f' within {max_minutes} min' if max_minutes else ''}"
+            f"{f' with up to {max_transfers} changes' if max_transfers != 1 else ''} on "
             f"{'weekdays' if day_type == 'weekday' else 'weekends'} in the observed data."
         )
     return ConnectionSearch(
@@ -161,6 +163,7 @@ def connections(
         day_type=day_type,
         via_eva=via_eva,
         max_minutes=max_minutes,
+        max_transfers=max_transfers,
         options=options,
         message=message,
     )

@@ -417,6 +417,34 @@ def test_connections_empty_message_mentions_via_and_max(client, search):
     assert " via " in msg and "within 90 min" in msg
 
 
+def test_connections_max_transfers_default_passed_and_echoed(client, search):
+    body = _conn(client).json()
+    assert search.calls[0]["max_transfers"] == 1 and body["max_transfers"] == 1
+    body = _conn(client, max_transfers=2).json()
+    assert search.calls[1]["max_transfers"] == 2 and body["max_transfers"] == 2
+    assert _conn(client, max_transfers=0).json()["max_transfers"] == 0
+
+
+@pytest.mark.parametrize("bad", ["3", "-1", "x"])
+def test_connections_max_transfers_422(client, search, bad):
+    assert _conn(client, max_transfers=bad).status_code == 422
+    assert search.calls == []
+
+
+def test_connections_empty_message_mentions_changes_unless_default(client, search):
+    search.result["options"] = []
+    assert "changes" not in _conn(client).json()["message"]
+    assert "with up to 2 changes on weekdays" in _conn(client, max_transfers=2, day="weekday").json()["message"]
+    assert "with up to 0 changes" in _conn(client, max_transfers=0).json()["message"]
+
+
+def test_httpx_request_logs_are_silenced():
+    import logging
+
+    for name in ("httpx", "httpcore"):
+        assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
+
+
 def test_connections_bad_day_422(client, search):
     assert _conn(client, day="holiday").status_code == 422
 

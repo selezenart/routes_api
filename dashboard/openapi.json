@@ -435,6 +435,20 @@
             "description": "Longest planned travel time"
           },
           {
+            "name": "max_transfers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 0,
+              "description": "Most changes an option may have",
+              "default": 1,
+              "title": "Max Transfers"
+            },
+            "description": "Most changes an option may have"
+          },
+          {
             "name": "from",
             "in": "query",
             "required": false,
@@ -670,7 +684,7 @@
             },
             "type": "array",
             "title": "Transfer Minutes",
-            "description": "Planned slack at each transfer station, 5 to 120 minutes"
+            "description": "Planned slack at each transfer station (one per change), 5 to 120 minutes"
           },
           "planned_departure": {
             "type": "string",
@@ -694,7 +708,7 @@
               }
             ],
             "title": "Missed Transfer Share",
-            "description": "Share of first-leg runs too late for the transfer; null for direct trains"
+            "description": "Chance of missing at least one change (changes treated as independent); null for direct trains"
           },
           "expected_arrival_delay_minutes": {
             "type": "number",
@@ -786,6 +800,14 @@
             ],
             "title": "Max Minutes",
             "description": "Longest planned travel time allowed"
+          },
+          "max_transfers": {
+            "type": "integer",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Max Transfers",
+            "description": "Most changes an option may have",
+            "default": 1
           },
           "options": {
             "items": {

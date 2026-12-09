@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import type { ConnectionQuery, DayType } from '../../api/client'
-import { berlinNow, isMaxMinutes, isTime, todayDayType } from './queryParams'
+import type { DayType } from '../../api/client'
+import { DEFAULT_CHANGES, berlinNow, isMaxMinutes, isTime, todayDayType, type SearchQuery } from './queryParams'
 
 export interface StationOption {
   eva: string
@@ -9,8 +9,8 @@ export interface StationOption {
 
 interface Props {
   stations: StationOption[]
-  initial: ConnectionQuery | null
-  onSubmit: (query: ConnectionQuery) => void
+  initial: SearchQuery | null
+  onSubmit: (query: SearchQuery) => void
 }
 
 
@@ -22,6 +22,7 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
   const [at, setAt] = useState(initial?.depart_after ?? berlinNow().time)
   const [day, setDay] = useState<DayType>(initial?.day ?? todayDayType())
   const [max, setMax] = useState(initial?.max_minutes?.toString() ?? '')
+  const [changes, setChanges] = useState(String(initial?.max_transfers ?? DEFAULT_CHANGES))
   const [start, setStart] = useState(initial?.from ?? '')
   const [end, setEnd] = useState(initial?.to ?? '')
   const [submitted, setSubmitted] = useState(false)
@@ -44,9 +45,10 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
       !from || !to || from === to || !isTime(at) || (via !== '' && (via === from || via === to)) ||
       (max !== '' && !isMaxMinutes(max)) || (start !== '' && end !== '' && start > end)
     if (bad) return
-    const q: ConnectionQuery = { from_eva: from, to_eva: to, depart_after: at, day }
+    const q: SearchQuery = { from_eva: from, to_eva: to, depart_after: at, day }
     if (via) q.via_eva = via
     if (max) q.max_minutes = Number(max)
+    if (Number(changes) !== DEFAULT_CHANGES) q.max_transfers = Number(changes)
     if (start) q.from = start
     if (end) q.to = end
     onSubmit(q)
@@ -120,6 +122,14 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
         <label htmlFor="s-max">Max travel time (minutes, optional)</label>
         <input id="s-max" type="number" inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} {...described('max')} />
         {err('max')}
+      </div>
+      <div className="field">
+        <label htmlFor="s-changes">Max. changes</label>
+        <select id="s-changes" value={changes} onChange={(e) => setChanges(e.target.value)}>
+          <option value="0">Direct only</option>
+          <option value="1">Up to 1</option>
+          <option value="2">Up to 2</option>
+        </select>
       </div>
       <fieldset>
         <legend>History period (optional, default last 28 days)</legend>

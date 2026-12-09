@@ -86,3 +86,35 @@
 .transfer-risk {
   color: var(--bad);
 }
+
+.few-badge {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.few-observations {
+  margin: 0;
+  color: var(--warn);
+  font-size: 0.85rem;
+}
+
+.connection-basis-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+.connection-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.connection-disclaimer {
+  margin: 0.5rem 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--warn);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+}

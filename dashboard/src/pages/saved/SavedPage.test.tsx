@@ -86,3 +86,15 @@ describe('SavedPage route line', () => {
     expect(screen.getByText(/8000157 → 8000096/)).toBeInTheDocument()
   })
 })
+
+describe('SavedPage max changes', () => {
+  it('keeps "up to 2 changes" when a saved search is run again', () => {
+    saveSearch({ from_eva: '8000157', to_eva: '8000309', depart_after: '07:00', max_transfers: 2 } as never, 'Two changes')
+    render(
+      <MemoryRouter>
+        <SavedPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'Run Two changes' }).getAttribute('href')).toContain('changes=2')
+  })
+})

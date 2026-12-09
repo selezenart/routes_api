@@ -240,11 +240,13 @@ def test_never_revisits_station(session):
     assert [o.transfers for o in options] == [0]  # A -> C -> A -> B is never built
 
 
-def test_max_transfers_zero_and_unsupported(session):
+def test_max_transfers_zero_and_out_of_range(session):
     change(session, THU, "x")
     assert search(session, A, B, max_transfers=0) == []
-    with pytest.raises(ValueError):
-        search(session, A, B, max_transfers=2)
+    assert len(search(session, A, B, max_transfers=2)) == 1
+    for bad in (3, -1):
+        with pytest.raises(ValueError):
+            search(session, A, B, max_transfers=bad)
 
 
 def test_load_runs_and_services(session):
@@ -380,3 +382,159 @@ def test_max_minutes_applies_to_transfer_duration(session):
     change(session, THU, "x")  # 130 min with the wait
     assert len(search(session, A, B, max_minutes=130)) == 1
     assert search(session, A, B, max_minutes=129) == []
+
+
+# --- pass-through bug and two changes ---
+
+D, E = "8000105", "8000191"  # Frankfurt, Karlsruhe
+
+
+def test_leg_riding_past_destination_is_dropped(session):
+    """Stuttgart -> Erlangen on a train that stops at Nuernberg, then S1 back: not a connection."""
+    N, ER = "8000284", "8001844"
+    train(session, "ic", THU, [(A, None, "08:10", 0), (N, "10:18", "10:20", 0), (ER, "10:40", None, 0)], "IC")
+    train(session, "s1", THU, [(ER, None, "10:50", 0), (N, "11:10", None, 0)], "S1")
+    for k in (1, 2):
+        options = search(session, A, N, limit=10, max_transfers=k)
+        assert [(o.transfers, o.legs[0].line) for o in options] == [(0, "IC")]
+
+
+def test_leg_passing_unused_station_is_kept(session):
+    train(session, "a1", THU, [(A, None, "08:10", 0), (C, "09:00", None, 0)])
+    train(session, "a2", THU, [(C, None, "09:20", 0), (D, "09:50", "09:52", 0), (B, "10:30", None, 0)], "RE2")
+    train(session, "a3", THU, [(A, None, "08:20", 0), (D, "09:00", None, 0)], "RE3")
+    # RE2 passes D, which the chain does not use: kept
+    options = search(session, A, B, limit=10)
+    assert any(o.transfers == 1 and o.legs[0].to_eva == C for o in options)
+
+
+def test_two_change_chain_found(session):
+    train(session, "p", THU, [(A, None, "08:10", 0), (C, "09:00", None, 0)], "L1")
+    train(session, "q", THU, [(C, None, "09:10", 0), (D, "10:00", None, 0)], "L2")
+    train(session, "r", THU, [(D, None, "10:15", 0), (B, "11:00", None, 0)], "L3")
+    assert search(session, A, B, max_transfers=1) == []
+    [opt] = search(session, A, B, max_transfers=2)
+    assert opt.transfers == 2 and [leg.line for leg in opt.legs] == ["L1", "L2", "L3"]
+    assert opt.transfer_minutes == [10, 15] and opt.planned_duration_minutes == 170
+    assert (opt.planned_arrival, opt.missed_transfer_share, opt.on_time_share) == ("11:00", 0.0, 1.0)
+
+
+def test_two_change_scoring_combines_misses(session):
+    # leg 1 is 6 min late on 1 of 2 days: slack 10 (miss > 5): miss1 = 0.5
+    for day, late in ((THU, 0), (FRI, 6)):
+        train(session, f"p{late}", day, [(A, None, "08:10", 0), (C, "09:00", None, late)], "L1")
+        train(session, f"q{late}", day, [(C, None, "09:10", 0), (D, "10:00", None, 0)], "L2")
+        train(session, f"r{late}", day, [(D, None, "10:15", 0), (B, "11:00", None, 0)], "L3")
+    # leg 2 is 11 min late both... only on FRI: slack 15, miss when > 10
+    [opt] = search(session, A, B, max_transfers=2)
+    assert opt.missed_transfer_share == 0.5  # 1 - 0.5 * 1.0
+    assert opt.on_time_share == 0.5
+    # penalty applies: no later service anywhere -> 60 min, last leg on time
+    assert opt.expected_arrival_delay_minutes == pytest.approx(0.5 * 60 + 0.5 * 0)
+    assert opt.legs[1].on_time_share == 1.0
+
+
+def test_two_change_both_changes_can_miss(session):
+    for day, l1, l2 in ((THU, 0, 0), (FRI, 6, 0), (datetime(2026, 11, 16, tzinfo=BERLIN), 0, 11)):
+        n = day.day
+        train(session, f"p{n}", day, [(A, None, "08:10", 0), (C, "09:00", None, l1)], "L1")
+        train(session, f"q{n}", day, [(C, None, "09:10", 0), (D, "10:00", None, l2)], "L2")
+        train(session, f"r{n}", day, [(D, None, "10:15", 0), (B, "11:00", None, 0)], "L3")
+    [opt] = search(session, A, B, max_transfers=2)
+    # miss1 = 1/3 (6 > 10-5), miss2 = 1/3 (11 > 15-5): 1 - (2/3)^2
+    assert opt.missed_transfer_share == pytest.approx(1 - (2 / 3) ** 2, abs=1e-3)
+    assert opt.on_time_share == pytest.approx((2 / 3) ** 2, abs=1e-3)
+
+
+def test_two_change_not_same_trip_and_not_station_revisit(session):
+    # A -> C -> A -> ... is never built, and a through train is not a transfer
+    train(session, "p", THU, [(A, None, "08:10", 0), (C, "09:00", "09:02", 0), (D, "09:30", None, 0)])
+    train(session, "r", THU, [(D, None, "09:45", 0), (B, "10:30", None, 0)], "L3")
+    options = search(session, A, B, max_transfers=2, limit=10)
+    assert [o.transfers for o in options] == [1]  # A -> D on p, then L3; no A -> C -> D split
+
+
+def test_direct_and_one_change_unchanged_by_max_two(session):
+    change(session, THU, "x")
+    direct(session, "d", THU, dep="08:20", arr="09:30", line="RE9")
+    one = search(session, A, B, max_transfers=1, limit=10)
+    two = search(session, A, B, max_transfers=2, limit=10)
+    assert [o.model_dump() for o in one] == [o.model_dump() for o in two]
+
+
+def test_via_with_two_changes_and_pass_through_via(session):
+    train(session, "p", THU, [(A, None, "08:10", 0), (C, "09:00", None, 0)], "L1")
+    train(session, "q", THU, [(C, None, "09:10", 0), (D, "10:00", None, 0)], "L2")
+    train(session, "r", THU, [(D, None, "10:15", 0), (B, "11:00", None, 0)], "L3")
+    assert len(search(session, A, B, max_transfers=2, via_eva=D)) == 1
+    assert search(session, A, B, max_transfers=2, via_eva=E) == []
+
+
+def test_21_station_history_answers_fast(session):
+    import time as clock
+    from tracker.stations import STATIONS
+    evas = list(STATIONS)
+    services = []
+    for fi, f in enumerate(evas):
+        for ti, t in enumerate(evas):
+            if f == t:
+                continue
+            for k in range(50):
+                dep = (k * 29 + fi * 7 + ti * 3) % 1440
+                s = search_module.Service(f"L{fi}{ti}", f, t, dep, 20 + (fi + ti) % 40, "weekday")
+                s.delays = [0, 3, 7]
+                s.trips = {f"{f}{t}{k}"}
+                services.append(s)
+    start = clock.perf_counter()
+    cache: dict = {}
+    chains = search_module._chains(services, evas[0], evas[1], 8 * 60, 2)
+    index = search_module.index_services(services)
+    for chain in chains:
+        search_module.score(index, chain, 8 * 60, cache)
+    assert chains
+    assert clock.perf_counter() - start < 4
+
+
+def test_same_first_train_changes_and_arrival_collapse_to_best(session):
+    """RE28 and RE14 both go C -> B arriving 10:20 after the same first leg: one option."""
+    train(session, "f", THU, [(A, None, "08:10", 0), (C, "09:00", None, 0)], "RE8")
+    train(session, "g1", THU, [(C, None, "09:20", 0), (B, "10:20", None, 8)], "RE28")
+    train(session, "g2", THU, [(C, None, "09:25", 0), (B, "10:20", None, 0)], "RE14")
+    options = search(session, A, B, limit=3)
+    assert [o.legs[1].line for o in options] == ["RE14"]  # on time beats late
+
+
+def test_leg_then_change_to_station_an_earlier_leg_passed_is_dropped(session):
+    """A -> C rides through D; then C -> D would go back to a station the first train passed."""
+    train(session, "p", THU, [(A, None, "08:10", 0), (D, "08:40", "08:42", 0), (C, "09:00", None, 0)], "L1")
+    train(session, "q", THU, [(C, None, "09:20", 0), (D, "09:50", None, 0)], "L2")
+    train(session, "r", THU, [(D, None, "10:10", 0), (B, "11:00", None, 0)], "L3")
+    options = search(session, A, B, max_transfers=2, limit=10)
+    assert all([leg.to_eva for leg in o.legs] != [C, D, B] for o in options)
+    # sanity: the same history with the first train not stopping at D is accepted
+    train(session, "p2", FRI, [(A, None, "08:10", 0), (C, "09:00", None, 0)], "L9")
+    train(session, "q2", FRI, [(C, None, "09:20", 0), (D, "09:50", None, 0)], "L2")
+    train(session, "r2", FRI, [(D, None, "10:10", 0), (B, "11:00", None, 0)], "L3")
+    assert any(o.transfers == 2 for o in search(session, A, B, max_transfers=2, limit=10, day_type="weekday"))
+
+
+def test_load_runs_passed_is_fast_on_long_trips(session):
+    import time as clock
+    evas = list(search_module.STATIONS)
+    rows = []
+    for t in range(600):
+        day = THU + timedelta(days=t % 5)
+        for k, eva in enumerate(evas, start=1):
+            when = at(day, "08:00") + timedelta(minutes=3 * k)
+            rows.append(StopEvent(
+                eva=eva, stop_id=f"T{t}-{k}", station="x", line="ICE1", cancelled=False,
+                planned_arrival=when if k > 1 else None, planned_departure=when, planned_time=when,
+                updated_at=NOW,
+            ))
+    session.add_all(rows)
+    session.commit()
+    start = clock.perf_counter()
+    runs = load_runs(session, START, END, NOW)
+    assert len(runs) > 600 * 100
+    assert max(len(r.passed) for r in runs) >= 15
+    assert clock.perf_counter() - start < 30
