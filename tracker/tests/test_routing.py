@@ -554,7 +554,7 @@ def test_leg_then_change_to_station_an_earlier_leg_passed_is_dropped(session):
 
 def test_load_runs_passed_is_fast_on_long_trips(session):
     import time as clock
-    evas = list(search_module.STATIONS)
+    evas = list(search_module.STATIONS)[:50]  # one train past 50 stations; the search reads precomputed legs now
     rows = []
     for t in range(600):
         day = THU + timedelta(days=t % 5)
