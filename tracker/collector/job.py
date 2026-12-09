@@ -27,8 +27,9 @@ from tracker.collector.poller import CycleResult, archive_quietly, merge_window,
 from tracker.collector.retry import call_with_retries
 from tracker.db.lock import collection_lock
 from tracker.db.models import PlanHour, StopEvent
-from tracker.db.retention import RollupReport, roll_up
+from tracker.db.retention import RollupReport, roll_up, rolled_until
 from tracker.db.store import upsert_stops
+from tracker.routing.legs import LegBuildReport, build_legs, prune_legs
 
 logger = logging.getLogger("tracker.collector")
 
@@ -43,6 +44,7 @@ class CollectionReport:
     skipped: bool  # another run held the lock
     results: list[CycleResult] = field(default_factory=list)  # one per station unless skipped
     rollup: RollupReport | None = None  # None when skipped, out of time or failed
+    legs: LegBuildReport | None = None  # same
 
 
 def run_once(
@@ -82,12 +84,29 @@ def run_once(
             done[eva] = _run_station(
                 client, session_factory, eva, name, hours, now, archive_dir, sleep, max_stale_refresh
             )
-        rollup = None
-        if (clock() - now).total_seconds() <= deadline_seconds:
-            rollup = _roll_up(
-                session_factory, now, lambda: (clock() - now).total_seconds() <= deadline_seconds
-            )
-    return CollectionReport(skipped=False, results=[done[eva] for eva, _ in items], rollup=rollup)
+        rollup = legs = None
+        time_left = lambda: (clock() - now).total_seconds() <= deadline_seconds  # noqa: E731
+        if time_left():
+            rollup = _roll_up(session_factory, now, time_left)
+        if time_left():
+            legs = _build_legs(session_factory, now, time_left)
+    return CollectionReport(skipped=False, results=[done[eva] for eva, _ in items], rollup=rollup, legs=legs)
+
+
+def _build_legs(
+    session_factory: sessionmaker[Session], now: datetime, time_left: Callable[[], bool]
+) -> LegBuildReport | None:
+    """Fold finished runs into leg_services, then prune. Never raises."""
+    try:
+        with session_factory() as session:
+            report = build_legs(session, now, time_left=time_left)
+        with session_factory() as session:
+            if (until := rolled_until(session)) is not None:
+                prune_legs(session, until)
+        return report
+    except Exception as exc:
+        logger.warning("leg build failed: %s", str(exc) or type(exc).__name__)
+        return None
 
 
 def _roll_up(

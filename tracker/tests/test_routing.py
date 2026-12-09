@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 
+import json
+
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from tracker.collector.parser import BERLIN, Event, Stop
-from tracker.db.models import StopEvent
+from tracker.db.models import LegBuildState, LegService, StopEvent
 from tracker.db.session import create_schema, make_engine, make_session_factory
 from tracker.db.store import upsert_stops
 from tracker.routing import search as search_module
@@ -17,7 +19,10 @@ from tracker.routing.search import (
     _berlin,
     MISSED_TRANSFER_PENALTY_MINUTES,
     build_services,
+    _day_type,
     load_runs,
+    legs_ready,
+    load_services,
     search_connections,
 )
 
@@ -68,7 +73,36 @@ def train(session, trip, day, stops, line="RE1", observed_at=NOW):
     session.commit()
 
 
+def fill_legs(session, runs=None):
+    """Replace leg_services by the services of the whole stop history (key rules as build_services)."""
+    if runs is None:
+        wide = (datetime(2000, 1, 1, tzinfo=BERLIN), datetime(2100, 1, 1, tzinfo=BERLIN))
+        runs = load_runs(session, *wide, wide[1])
+    session.execute(delete(LegService))
+    rows: dict[tuple, LegService] = {}
+    for r in sorted(runs, key=lambda r: (r.departure, r.trip)):
+        dep_min = r.departure.hour * 60 + r.departure.minute
+        duration = int((r.arrival.astimezone(search_module.UTC) - r.departure.astimezone(search_module.UTC))
+                       .total_seconds() // 60)
+        key = (r.line, r.from_eva, r.to_eva, dep_min, r.arrival.hour * 60 + r.arrival.minute,
+               _day_type(r.departure))
+        row = rows.get(key)
+        if row is None:
+            row = rows[key] = LegService(
+                line=key[0], from_eva=key[1], to_eva=key[2], dep_min=dep_min, arr_wall=key[4],
+                duration=duration, day_type=key[5], passed="", runs="[]", last_date=r.departure.date(),
+                updated_at=NOW)
+        entries = json.loads(row.runs) + [[r.departure.date().isoformat(), r.arrival_delay, r.trip]]
+        row.runs = json.dumps(entries)
+        row.passed = ",".join(sorted(set(filter(None, row.passed.split(","))) | set(r.passed)))
+        row.last_date = max(row.last_date, r.departure.date())
+    session.add_all(rows.values())
+    session.merge(LegBuildState(id=1, built_until=datetime(2100, 1, 1, tzinfo=BERLIN)))
+    session.commit()
+
+
 def search(session, frm, to, after="08:00", day_type="weekday", **kw):
+    fill_legs(session)
     h, m = after.split(":")
     return search_connections(session, frm, to, time(int(h), int(m)), day_type, START, END, NOW, **kw)
 
@@ -538,3 +572,180 @@ def test_load_runs_passed_is_fast_on_long_trips(session):
     assert len(runs) > 600 * 100
     assert max(len(r.passed) for r in runs) >= 15
     assert clock.perf_counter() - start < 30
+
+
+# --- load_services (leg_services table) ---
+
+
+def _summary(services):
+    return sorted(
+        (s.line, s.from_eva, s.to_eva, s.dep_min, s.duration, s.day_type, sorted(s.delays), s.cancelled,
+         sorted(s.trips), sorted(s.passed))
+        for s in services
+    )
+
+
+def _history(session):
+    """Direct A-B, one change A-C-B, two changes A-C-D-E... via a through train; two days each."""
+    for day, late in ((THU, 0), (FRI, 7)):
+        t = day.day
+        train(session, f"d{t}", day, [(A, None, "08:10", 0), (E, "08:40", "08:41", 0), (B, "09:10", None, late)], "ICE1")
+        train(session, f"p{t}", day, [(A, None, "08:15", 0), (C, "09:00", None, late)], "L1")
+        train(session, f"q{t}", day, [(C, None, "09:10", 0), (D, "10:00", None, 0)], "L2")
+        train(session, f"r{t}", day, [(D, None, "10:15", 0), (B, "11:00", None, 0)], "L3")
+        train(session, f"x{t}", day, [(C, None, "09:20", 0), (B, "10:20", None, 0, t == 13)], "L4")
+
+
+def test_load_services_equals_build_services_on_same_history(session):
+    _history(session)
+    fill_legs(session)
+    old = [s for s in build_services(load_runs(session, START, END, NOW)) if s.day_type == "weekday"]
+    new = load_services(session, A, B, "weekday", START, END, NOW, max_transfers=2)
+    assert new and {(s.line, s.from_eva, s.to_eva) for s in new} <= {(s.line, s.from_eva, s.to_eva) for s in old}
+    # everything a 2-change A -> B search can use is identical to the old path
+    useful = [s for s in old if (s.line, s.from_eva, s.to_eva) in {(n.line, n.from_eva, n.to_eva) for n in new}]
+    assert _summary(new) == _summary(useful)
+    assert {s.line for s in new} == {"ICE1", "L1", "L2", "L3", "L4"}
+
+
+@pytest.mark.parametrize("kw", [
+    {}, {"max_transfers": 0}, {"max_transfers": 2}, {"via_eva": E}, {"via_eva": C, "max_transfers": 2},
+    {"max_minutes": 100, "max_transfers": 2},
+])
+def test_search_same_options_as_old_path(session, kw):
+    _history(session)
+    fill_legs(session)
+    got = search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW, limit=10, **kw)
+    # old path: all services of the history, same chain search
+    services = [s for s in build_services(load_runs(session, START, END, NOW)) if s.day_type == "weekday"]
+    index = search_module.index_services(services)
+    mt = kw.get("max_transfers", 1)
+    scored = [search_module.score(index, c, 480) for c in search_module._chains(services, A, B, 480, mt)
+              if kw.get("via_eva") is None or search_module._passes_via(c, kw["via_eva"])]
+    scored = [sc for sc in scored if kw.get("max_minutes") is None or sc.duration <= kw["max_minutes"]]
+    wanted = {(tuple(s.line for s in sc.chain), round(sc.expected, 1)) for sc in scored}
+    for o in got:
+        assert (tuple(leg.line for leg in o.legs), o.expected_arrival_delay_minutes) in wanted
+    if "via_eva" not in kw and "max_minutes" not in kw:
+        assert got
+
+
+def test_station_filter_loads_no_unrelated_services(session):
+    _history(session)
+    train(session, "u1", THU, [(D, None, "12:00", 0), (E, "12:30", None, 0)], "U1")
+    train(session, "u2", THU, [(E, None, "13:00", 0), (D, "13:30", None, 0)], "U2")
+    fill_legs(session)
+    direct_only = load_services(session, A, B, "weekday", START, END, NOW, max_transfers=0)
+    assert {(s.from_eva, s.to_eva) for s in direct_only} == {(A, B)}
+    one = load_services(session, A, B, "weekday", START, END, NOW, max_transfers=1)
+    assert all(s.from_eva == A or s.to_eva == B for s in one) and "U1" not in {s.line for s in one}
+    two = load_services(session, A, B, "weekday", START, END, NOW, max_transfers=2)
+    assert {s.line for s in two} >= {"L2"} and "U1" not in {s.line for s in two}
+    assert "U2" in {s.line for s in two}  # E -> D: E is reached from A, D has a service into B
+    assert load_services(session, A, B, "weekend", START, END, NOW) == []
+
+
+def test_entries_filtered_by_period_and_now(session):
+    _history(session)
+    fill_legs(session)
+    def direct_runs(start, end, now):
+        [s] = [s for s in load_services(session, A, B, "weekday", start, end, now, max_transfers=0)]
+        return s.runs
+    assert direct_runs(START, END, NOW) == 2
+    assert direct_runs(at(THU, "00:00"), at(FRI, "00:00"), NOW) == 1  # end is exclusive
+    assert direct_runs(at(FRI, "00:00"), END, NOW) == 1
+    assert direct_runs(at(FRI, "00:00"), at(FRI, "12:00"), NOW) == 1  # end inside a day keeps that day
+    # now on the day of a run: departure 08:10 must be <= now's minute
+    assert direct_runs(START, END, at(FRI, "08:09")) == 1
+    assert direct_runs(START, END, at(FRI, "08:10")) == 2
+
+
+def test_services_without_entries_are_dropped(session):
+    _history(session)
+    fill_legs(session)
+    assert load_services(session, A, B, "weekday", at(THU, "00:00") + timedelta(days=30),
+                         END + timedelta(days=60), NOW + timedelta(days=90), max_transfers=2) == []
+    assert load_services(session, A, B, "weekday", START, END, at(THU, "08:00")) == []
+
+
+def test_cancelled_entries_and_passed_are_loaded(session):
+    _history(session)
+    fill_legs(session)
+    [ice] = [s for s in load_services(session, A, B, "weekday", START, END, NOW, max_transfers=0)]
+    assert ice.passed == {E} and sorted(ice.delays) == [0, 7] and ice.cancelled == 0
+    l4 = [s for s in load_services(session, A, B, "weekday", START, END, NOW, max_transfers=1) if s.line == "L4"]
+    assert l4 == [] or l4[0].cancelled == 1  # C -> B only; cancelled run counted as null entry
+
+
+def test_100_station_leg_services_two_change_search_is_fast(session):
+    import random
+    import time as clock
+    rng = random.Random(7)
+    evas = [f"90{i:05d}" for i in range(100)]
+    # unknown evas have no names: patch the name lookup for the legs of the result
+    names = {e: f"S{i}" for i, e in enumerate(evas)}
+    search_module.STATIONS.update(names)
+    try:
+        rows, seen = [], set()
+        for line in range(500):  # ~5 stops of each of 100 stations... lines of 8 stations, both ways
+            stops = rng.sample(evas, 8)
+            dep0 = rng.randrange(5 * 60, 20 * 60)
+            for i in range(7):
+                for j in range(i + 1, 8):
+                    for k in range(3):  # three departures per line
+                        dep = (dep0 + k * 60 + 8 * i) % 1440
+                        dur = 8 * (j - i)
+                        key = (f"L{line}", stops[i], stops[j], dep, (dep + dur) % 1440, "weekday")
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        entries = [["2026-11-%02d" % d, rng.choice([0, 2, 9, None]), f"t{line}{k}{d}"]
+                                   for d in range(2, 8)]
+                        rows.append(LegService(
+                            line=key[0], from_eva=key[1], to_eva=key[2], dep_min=dep, arr_wall=key[4],
+                            duration=dur, day_type="weekday", passed=",".join(stops[i + 1:j]),
+                            runs=json.dumps(entries), last_date=datetime(2026, 11, 7).date(), updated_at=NOW))
+        session.add_all(rows)
+        session.commit()
+        start = clock.perf_counter()
+        options = search_connections(session, evas[0], evas[1], time(8, 0), "weekday", START, END, NOW,
+                                     max_transfers=2)
+        took = clock.perf_counter() - start
+    finally:
+        for e in evas:
+            search_module.STATIONS.pop(e, None)
+    print(f"100-station 2-change search over {len(rows)} leg_services: {took:.2f}s, {len(options)} options")
+    assert took < 5
+
+
+def test_legs_ready_needs_a_recent_state_row(session):
+    assert not legs_ready(session, NOW)
+    session.add(LegBuildState(id=1, built_until=NOW - timedelta(days=2)))
+    session.commit()
+    assert not legs_ready(session, NOW)
+    session.get(LegBuildState, 1).built_until = NOW - timedelta(hours=23)
+    session.commit()
+    assert legs_ready(session, NOW)
+
+
+def test_search_falls_back_to_runs_while_legs_are_not_built(session):
+    direct(session, "t1", THU)
+    direct(session, "t2", FRI, late=4)
+    # no leg_services, no state: the fallback still finds the train
+    [opt] = search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW)
+    assert opt.legs[0].runs == 2
+    fill_legs(session)
+    session.get(LegBuildState, 1).built_until = NOW - timedelta(days=3)  # stale: fallback again
+    session.commit()
+    session.execute(delete(LegService))
+    session.commit()
+    [opt] = search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW)
+    assert opt.legs[0].runs == 2
+
+
+def test_search_uses_leg_services_when_ready(session):
+    direct(session, "t1", THU)
+    fill_legs(session)
+    session.execute(delete(LegService))  # ready but empty: legs path finds nothing
+    session.commit()
+    assert search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW) == []

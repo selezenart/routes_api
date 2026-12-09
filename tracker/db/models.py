@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, Index, Integer, SmallInteger, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, Index, Integer, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -103,3 +103,48 @@ class RetentionState(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     rolled_until: Mapped[date] = mapped_column(Date)  # exclusive
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LegService(Base):
+    """Precomputed leg service (week 9, step 2): one line from collected station A to B at the
+    same planned times of day and day type, with its recent runs packed in.
+
+    Key as ``tracker.routing.search.build_services``: (line, from_eva, to_eva, dep_min,
+    arr_wall, day_type). ``runs`` is JSON text, a list of ``[date, delay, trip]``: Berlin date of
+    the departure at A (``YYYY-MM-DD``), arrival delay at B in minutes (null = cancelled at A or
+    B), trip id; one entry per trip (a later build replaces the entry of the same trip), sorted by
+    date then trip. ``passed`` is the comma-joined set of collected stations any run stopped at
+    between A and B ('' if none). ``last_date`` = newest entry date (for pruning).
+    """
+
+    __tablename__ = "leg_services"
+    __table_args__ = (
+        UniqueConstraint(
+            "line", "from_eva", "to_eva", "dep_min", "arr_wall", "day_type", name="uq_leg_services_key"
+        ),
+        Index("ix_leg_services_from", "from_eva", "day_type"),
+        Index("ix_leg_services_to", "to_eva", "day_type"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    line: Mapped[str] = mapped_column(String(32))
+    from_eva: Mapped[str] = mapped_column(String(16))
+    to_eva: Mapped[str] = mapped_column(String(16))
+    dep_min: Mapped[int] = mapped_column(SmallInteger)  # planned departure at A, Berlin minutes
+    arr_wall: Mapped[int] = mapped_column(SmallInteger)  # planned arrival at B, Berlin minutes
+    duration: Mapped[int] = mapped_column(SmallInteger)  # planned minutes A -> B (UTC instants)
+    day_type: Mapped[str] = mapped_column(String(8))  # 'weekday' | 'weekend'
+    passed: Mapped[str] = mapped_column(Text, default="")
+    runs: Mapped[str] = mapped_column(Text)  # JSON, see class docstring
+    last_date: Mapped[date] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LegBuildState(Base):
+    """Single row (id = 1): runs whose planned arrival at B is before ``built_until`` were
+    folded into leg_services (minus the re-check overlap, see tracker.routing.legs)."""
+
+    __tablename__ = "leg_build_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    built_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))

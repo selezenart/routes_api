@@ -193,3 +193,26 @@ def test_0004_creates_monthly_stats_and_retention_state_and_downgrades(alembic_c
     tables = _tables(url)
     assert not tables & {"monthly_stats", "retention_state"}
     assert "plan_hours" in tables
+
+
+def test_0005_creates_leg_tables_and_downgrades(alembic_cfg):
+    cfg, url = alembic_cfg
+    command.upgrade(cfg, "head")
+    engine = create_engine(url)
+    try:
+        insp = inspect(engine)
+        legs = {c["name"] for c in insp.get_columns("leg_services")}
+        state = {c["name"] for c in insp.get_columns("leg_build_state")}
+        index_names = {i["name"] for i in insp.get_indexes("leg_services")}
+    finally:
+        engine.dispose()
+    assert legs == {
+        "id", "line", "from_eva", "to_eva", "dep_min", "arr_wall", "duration", "day_type",
+        "passed", "runs", "last_date", "updated_at",
+    }
+    assert state == {"id", "built_until"}
+    assert {"ix_leg_services_from", "ix_leg_services_to"} <= index_names
+    command.downgrade(cfg, "0004")
+    tables = _tables(url)
+    assert not tables & {"leg_services", "leg_build_state"}
+    assert "monthly_stats" in tables
