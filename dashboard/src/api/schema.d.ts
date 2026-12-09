@@ -28,7 +28,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All stations, worst delay first */
+        /**
+         * All stations, worst delay first
+         * @description Days older than 14 days are counted in whole months.
+         */
         get: operations["stations_stations_get"];
         put?: never;
         post?: never;
@@ -45,7 +48,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One station: by hour and worst lines */
+        /**
+         * One station: by hour and worst lines
+         * @description Days older than 14 days are counted in whole months.
+         */
         get: operations["station_detail_stations__eva__get"];
         put?: never;
         post?: never;
@@ -62,7 +68,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All lines, worst delay first */
+        /**
+         * All lines, worst delay first
+         * @description Days older than 14 days are counted in whole months.
+         */
         get: operations["lines_lines_get"];
         put?: never;
         post?: never;
@@ -79,7 +88,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One line: by station and hour */
+        /**
+         * One line: by station and hour
+         * @description Days older than 14 days are counted in whole months.
+         */
         get: operations["line_detail_lines__line__get"];
         put?: never;
         post?: never;

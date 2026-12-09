@@ -37,6 +37,7 @@
           "stats"
         ],
         "summary": "All stations, worst delay first",
+        "description": "Days older than 14 days are counted in whole months.",
         "operationId": "stations_stations_get",
         "parameters": [
           {
@@ -108,6 +109,7 @@
           "stats"
         ],
         "summary": "One station: by hour and worst lines",
+        "description": "Days older than 14 days are counted in whole months.",
         "operationId": "station_detail_stations__eva__get",
         "parameters": [
           {
@@ -188,6 +190,7 @@
           "stats"
         ],
         "summary": "All lines, worst delay first",
+        "description": "Days older than 14 days are counted in whole months.",
         "operationId": "lines_lines_get",
         "parameters": [
           {
@@ -259,6 +262,7 @@
           "stats"
         ],
         "summary": "One line: by station and hour",
+        "description": "Days older than 14 days are counted in whole months.",
         "operationId": "line_detail_lines__line__get",
         "parameters": [
           {

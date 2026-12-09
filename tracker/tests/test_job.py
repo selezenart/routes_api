@@ -314,3 +314,44 @@ def test_missing_hours_are_fetched_even_when_stale_budget_is_used(env):
     api.paths.clear()
     run()
     assert sorted(p.rsplit("/", 1)[-1] for p in api.paths if "/plan/" in p) == ["11", "13"]
+
+
+def test_run_once_calls_roll_up_and_reports_it(env):
+    _, _, factory, run = env
+    old = datetime(2026, 10, 1, 8, 0, tzinfo=BERLIN)
+    with factory() as session:
+        session.add(StopEvent(
+            eva=HEILBRONN, stop_id="old", station="H", cancelled=False, updated_at=old,
+            planned_time=old, delay_minutes=0, hour_berlin=8, weekday_berlin=3,
+        ))
+        session.commit()
+    report = run()
+    assert report.rollup is not None and report.rollup.days[0].isoformat() == "2026-10-01"
+    assert "old" not in {r.stop_id for r in stop_rows(factory).values()}
+
+
+def test_run_once_survives_roll_up_failure(env, monkeypatch):
+    _, _, factory, run = env
+
+    def boom(session, now):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr("tracker.collector.job.roll_up", boom)
+    report = run()
+    assert report.rollup is None and not report.skipped
+    assert report.results[0].error is None
+
+
+def test_roll_up_skipped_when_out_of_time(env, monkeypatch):
+    api, _, factory, _ = env
+    from tracker.collector.job import run_once
+
+    called = []
+    monkeypatch.setattr("tracker.collector.job.roll_up", lambda s, n: called.append(1))
+    ticks = iter(range(100))
+    clock = lambda: NOW + timedelta(seconds=300 * next(ticks))  # past the deadline after the start
+    report = run_once(
+        _client(api), factory, stations={HEILBRONN: "Heilbronn Hbf"}, clock=clock,
+        sleep=lambda s: None, min_interval=0.0, deadline_seconds=240,
+    )
+    assert report.rollup is None and not called

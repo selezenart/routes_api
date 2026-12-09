@@ -82,7 +82,7 @@ describe('StationsPage', () => {
     const spy = mockFetch(stationsBody)
     renderAt('/stations')
     await screen.findByRole('table')
-    fireEvent.click(screen.getByRole('button', { name: 'Last 28 days' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Last 14 days' }))
     await waitFor(() => expect(screen.getByTestId('loc').textContent).toMatch(/^\/stations\?from=\d{4}-\d{2}-\d{2}&to=/))
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2))
     expect(String(spy.mock.calls[1][0])).toMatch(/from=\d{4}-\d{2}-\d{2}&to=/)

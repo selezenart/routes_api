@@ -133,7 +133,7 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
         </select>
       </div>
       <fieldset>
-        <legend>History period (optional, default last 28 days)</legend>
+        <legend>History period (optional, default last 14 days)</legend>
         <div className="field">
           <label htmlFor="s-start">History from</label>
           <input id="s-start" type="date" value={start} onChange={(e) => setStart(e.target.value)} />

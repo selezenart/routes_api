@@ -332,9 +332,9 @@ def test_connections_default_day_type_and_period(client, search):
     r = _conn(client)  # NOW is Tuesday 2026-11-17
     assert r.status_code == 200
     assert r.json()["day_type"] == "weekday"
-    assert r.json()["period"] == {"start": "2026-10-21", "end": "2026-11-17"}  # 28 days
+    assert r.json()["period"] == {"start": "2026-11-04", "end": "2026-11-17"}  # 14 days
     c = search.calls[0]
-    assert c["start"] == datetime(2026, 10, 21, tzinfo=BERLIN)
+    assert c["start"] == datetime(2026, 11, 4, tzinfo=BERLIN)
     assert c["end"] == datetime(2026, 11, 18, tzinfo=BERLIN)
 
 
@@ -345,7 +345,7 @@ def test_connections_default_day_type_weekend_in_berlin(search):
 
 
 def test_connections_only_from_or_to_default(client, search):
-    assert _conn(client, to="2026-11-10").json()["period"] == {"start": "2026-10-14", "end": "2026-11-10"}
+    assert _conn(client, to="2026-11-10").json()["period"] == {"start": "2026-10-28", "end": "2026-11-10"}
     assert _conn(client, **{"from": "2026-11-10"}).json()["period"] == {"start": "2026-11-10", "end": "2026-11-17"}
 
 
@@ -624,7 +624,7 @@ def test_e2e_connections_empty_history(real_search_client):
     assert body["options"] == []
     assert body["from_name"] == "Stuttgart Hbf"
     assert "No connection between Stuttgart Hbf and Frankfurt(Main)Hbf" in body["message"]
-    assert body["period"] == {"start": "2026-10-21", "end": "2026-11-17"}
+    assert body["period"] == {"start": "2026-11-04", "end": "2026-11-17"}
 
 
 def test_e2e_connections_seeded_direct_train(real_search_client):

@@ -27,6 +27,7 @@ from tracker.collector.poller import CycleResult, archive_quietly, merge_window,
 from tracker.collector.retry import call_with_retries
 from tracker.db.lock import collection_lock
 from tracker.db.models import PlanHour, StopEvent
+from tracker.db.retention import RollupReport, roll_up
 from tracker.db.store import upsert_stops
 
 logger = logging.getLogger("tracker.collector")
@@ -41,6 +42,7 @@ OUT_OF_TIME = "out of time"
 class CollectionReport:
     skipped: bool  # another run held the lock
     results: list[CycleResult] = field(default_factory=list)  # one per station unless skipped
+    rollup: RollupReport | None = None  # None when skipped, out of time or failed
 
 
 def run_once(
@@ -80,7 +82,24 @@ def run_once(
             done[eva] = _run_station(
                 client, session_factory, eva, name, hours, now, archive_dir, sleep, max_stale_refresh
             )
-    return CollectionReport(skipped=False, results=[done[eva] for eva, _ in items])
+        rollup = None
+        if (clock() - now).total_seconds() <= deadline_seconds:
+            rollup = _roll_up(
+                session_factory, now, lambda: (clock() - now).total_seconds() <= deadline_seconds
+            )
+    return CollectionReport(skipped=False, results=[done[eva] for eva, _ in items], rollup=rollup)
+
+
+def _roll_up(
+    session_factory: sessionmaker[Session], now: datetime, time_left: Callable[[], bool]
+) -> RollupReport | None:
+    """Retention in its own session. Never raises: a failed rollup must not fail collection."""
+    try:
+        with session_factory() as session:
+            return roll_up(session, now, time_left=time_left)
+    except Exception as exc:
+        logger.warning("rollup failed: %s", str(exc) or type(exc).__name__)
+        return None
 
 
 def _run_station(client, session_factory, eva, name, hours, now, archive_dir, sleep, max_stale_refresh) -> CycleResult:

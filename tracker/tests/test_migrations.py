@@ -170,3 +170,26 @@ def test_0003_creates_plan_hours_and_downgrades(alembic_cfg):
     command.downgrade(cfg, "0002")
     assert "plan_hours" not in _tables(url)
     assert "stop_events" in _tables(url)
+
+
+def test_0004_creates_monthly_stats_and_retention_state_and_downgrades(alembic_cfg):
+    cfg, url = alembic_cfg
+    command.upgrade(cfg, "head")
+    engine = create_engine(url)
+    try:
+        insp = inspect(engine)
+        monthly = {c["name"] for c in insp.get_columns("monthly_stats")}
+        pk = set(insp.get_pk_constraint("monthly_stats")["constrained_columns"])
+        state = {c["name"] for c in insp.get_columns("retention_state")}
+    finally:
+        engine.dispose()
+    assert monthly == {
+        "month", "eva", "line", "hour_berlin", "day_type", "station",
+        "stops", "cancelled", "judged", "on_time", "delay_sum", "delay_count",
+    }
+    assert pk == {"month", "eva", "line", "hour_berlin", "day_type"}
+    assert state == {"id", "rolled_until", "updated_at"}
+    command.downgrade(cfg, "0003")
+    tables = _tables(url)
+    assert not tables & {"monthly_stats", "retention_state"}
+    assert "plan_hours" in tables

@@ -12,9 +12,9 @@ interface Props {
 export default function PeriodPicker({ period, onChange }: Props) {
   const id = useId()
   const today = berlinToday()
-  const last28 = { from: shiftDate(today, 27), to: today }
+  const last14 = { from: shiftDate(today, 13), to: today }
   const isDefault = !period.from && !period.to
-  const is28 = period.from === last28.from && period.to === last28.to
+  const is14 = period.from === last14.from && period.to === last14.to
 
   return (
     <fieldset className="period-picker">
@@ -22,8 +22,8 @@ export default function PeriodPicker({ period, onChange }: Props) {
       <button type="button" aria-pressed={isDefault} onClick={() => onChange({})}>
         Last 7 days
       </button>
-      <button type="button" aria-pressed={is28} onClick={() => onChange(last28)}>
-        Last 28 days
+      <button type="button" aria-pressed={is14} onClick={() => onChange(last14)}>
+        Last 14 days
       </button>
       <label htmlFor={`${id}-from`}>From</label>
       <input
