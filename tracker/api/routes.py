@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import hmac
 import re
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tracker.api.deps import BERLIN, PeriodRange, get_clock, get_period, get_session
 from tracker.api.schemas import (
+    CollectionStatus,
     ConnectionSearch,
     DelaySummary,
     LineDetail,
@@ -21,6 +25,10 @@ from tracker.api.schemas import (
     StationList,
     StationStats,
 )
+from tracker.collector.client import TimetablesClient
+from tracker.collector.job import STALE_MINUTES, run_once
+from tracker.config import load_settings
+from tracker.db.models import StopEvent
 from tracker.db.stats import MIN_STOPS_FOR_RANKING, hour_stats, line_stats, station_stats
 from tracker.routing.search import WINDOW_HOURS, search_connections
 from tracker.stations import STATIONS
@@ -156,3 +164,47 @@ def connections(
         options=options,
         message=message,
     )
+
+
+@router.get("/status", summary="When data was last collected", tags=["status"])
+def status(session: SessionDep, clock: Annotated[Callable[[], datetime], Depends(get_clock)]) -> CollectionStatus:
+    last = session.scalar(select(func.max(StopEvent.updated_at)))
+    if last is None:
+        return CollectionStatus(last_collected_at=None, minutes_since=None, stale=True, stations=len(STATIONS))
+    if last.tzinfo is None:  # SQLite drops the offset; the collector stores Berlin time
+        last = last.replace(tzinfo=BERLIN)
+    minutes = max(0, int((clock() - last).total_seconds() // 60))
+    return CollectionStatus(
+        last_collected_at=last.astimezone(UTC),
+        minutes_since=minutes,
+        stale=minutes > STALE_MINUTES,
+        stations=len(STATIONS),
+    )
+
+
+@router.api_route("/internal/collect", methods=["GET", "POST"], include_in_schema=False)
+def collect(request: Request, authorization: Annotated[str | None, Header()] = None) -> JSONResponse:
+    """Vercel Schedules target: one collection run, guarded by ``Authorization: Bearer $CRON_SECRET``."""
+    settings = load_settings(require_api=False)
+    if not settings.cron_secret:
+        raise HTTPException(503, "Collection is not configured")
+    expected = f"Bearer {settings.cron_secret}".encode()
+    if not hmac.compare_digest((authorization or "").encode(), expected):
+        raise HTTPException(401, "Unauthorized")
+    if not (settings.client_id and settings.api_key):
+        raise HTTPException(503, "Collection is not configured")
+    client = TimetablesClient(settings.client_id, settings.api_key)
+    try:
+        report = run_once(client, request.app.state.session_factory, stations=STATIONS, archive_dir=None)
+    finally:
+        client.close()
+    body = {
+        "skipped": report.skipped,
+        "stations": [
+            {"eva": r.eva, "stops_saved": r.stops_saved, "error": r.error[:200] if r.error else None}
+            for r in report.results
+        ],
+    }
+    all_failed = bool(report.results) and all(r.error for r in report.results)
+    # 500 when nothing worked, so Vercel's schedule history shows the failure
+    return JSONResponse(body, status_code=500 if all_failed and not report.skipped else 200)

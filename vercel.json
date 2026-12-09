@@ -1,5 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
-  "regions": ["fra1"]
+  "regions": ["fra1"],
+  "schedules": {
+    "collect": { "schedule": "*/15 * * * *", "path": "/internal/collect" }
+  }
 }

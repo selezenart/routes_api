@@ -56,3 +56,14 @@ def _delay(planned: datetime | None, changed: datetime | None) -> int | None:
     if changed is None:
         return 0
     return int((changed - planned).total_seconds() // 60)
+
+
+class PlanHour(Base):
+    """A planned-timetable hour already fetched for a station, so it is not fetched again."""
+
+    __tablename__ = "plan_hours"
+
+    eva: Mapped[str] = mapped_column(String(16), primary_key=True)
+    hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    stops: Mapped[int] = mapped_column(Integer)  # planned stops that hour had

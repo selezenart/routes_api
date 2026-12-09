@@ -1,4 +1,5 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
+import CollectionStatus from './components/status/CollectionStatus'
 import LinePage from './pages/lines/LinePage'
 import SavedPage from './pages/saved/SavedPage'
 import SearchPage from './pages/search/SearchPage'
@@ -31,6 +32,7 @@ export default function App() {
         </Routes>
       </main>
       <footer className="app-footer">
+        <CollectionStatus />
         Data: <a href="https://developers.deutschebahn.com/">Deutsche Bahn Timetables API</a> (© DB
         InfraGO AG), licensed under{' '}
         <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Delay figures are derived

@@ -22,6 +22,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from sqlalchemy.orm import Session, sessionmaker
 
 from tracker.collector.client import TimetablesClient, TimetablesError
+from tracker.collector.job import run_once
 from tracker.collector.merge import merge
 from tracker.collector.parser import BERLIN, Stop, parse_stations, parse_timetable
 from tracker.collector.poller import CycleResult, Poller
@@ -147,16 +148,26 @@ def _collect(
     unknown = [eva for eva in args.stations or [] if eva not in STATIONS]
     stations = {eva: STATIONS.get(eva, eva) for eva in args.stations or STATIONS}
     clock = {"clock": lambda: fixed_now} if fixed_now else {}
-    poller = Poller(client, session_factory, stations=stations, archive_dir=archive_dir, sleep=sleep, **clock)
     if unknown:
         logging.getLogger("tracker.collector").warning("Unknown EVA numbers, using them as names: %s", unknown)
+
+    if args.once:
+        report = run_once(
+            client, session_factory, stations=stations, archive_dir=archive_dir, sleep=sleep, **clock
+        )
+        if report.skipped:
+            print("skipped: another collection is running", file=out)
+            return 0
+        for result in report.results:
+            print(_cycle_line(result, stations[result.eva], []), file=out)
+        return 1 if all(r.error for r in report.results) else 0
+
+    poller = Poller(client, session_factory, stations=stations, archive_dir=archive_dir, sleep=sleep, **clock)
 
     plan_results = poller.refresh_plans()
     results = poller.poll_changes()
     for result in results:
         print(_cycle_line(result, stations[result.eva], plan_results), file=out)
-    if args.once:
-        return 1 if all(r.error for r in results) else 0
 
     scheduler = build_scheduler(poller)
     print(

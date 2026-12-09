@@ -1,0 +1,9 @@
+.collection-status {
+  margin: 0 0 0.5rem;
+}
+
+.collection-status.stale {
+  color: var(--warn);
+  border-left: 3px solid currentColor;
+  padding-left: 0.5rem;
+}

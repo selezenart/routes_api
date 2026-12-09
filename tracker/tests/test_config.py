@@ -33,10 +33,12 @@ def test_explicit_driver_and_sqlite_urls_are_kept(monkeypatch):
 
 def test_repr_never_shows_the_database_password(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:s3cret-pw@host.example/db")
+    monkeypatch.setenv("CRON_SECRET", "cron-token-value")
 
     text = repr(load_settings(require_api=False))
 
     assert "s3cret-pw" not in text
+    assert "cron-token-value" not in text
     assert "host.example" in text
 
 
@@ -76,3 +78,10 @@ def test_postgres_engine_never_prepares_statements_so_poolers_work(monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     assert engine_options(url)["connect_args"] == {"prepare_threshold": None}
     assert "connect_args" not in engine_options("sqlite:///x.db")
+
+
+def test_cron_secret_empty_means_none(monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "")
+    assert load_settings(require_api=False).cron_secret is None
+    monkeypatch.setenv("CRON_SECRET", "abc")
+    assert load_settings(require_api=False).cron_secret == "abc"

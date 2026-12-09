@@ -24,12 +24,14 @@ class Settings:
     database_url: str
     raw_archive_dir: str | None = DEFAULT_RAW_ARCHIVE_DIR  # None: do not archive
     cors_origins: tuple[str, ...] = (DEFAULT_CORS_ORIGINS,)
+    cron_secret: str | None = None  # bearer token for POST /internal/collect (Vercel cron)
 
     def __repr__(self) -> str:  # keep secrets out of logs and tracebacks
         url = make_url(self.database_url).render_as_string(hide_password=True)
         return (
             f"Settings(client_id=***, api_key=***, database_url={url!r}, "
-            f"raw_archive_dir={self.raw_archive_dir!r}, cors_origins={self.cors_origins!r})"
+            f"raw_archive_dir={self.raw_archive_dir!r}, cors_origins={self.cors_origins!r}, "
+            "cron_secret=***)"
         )
 
 
@@ -48,6 +50,7 @@ def load_settings(*, require_api: bool = True) -> Settings:
         database_url=_database_url(os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL),
         raw_archive_dir=_archive_dir(os.environ.get("RAW_ARCHIVE_DIR") or DEFAULT_RAW_ARCHIVE_DIR),
         cors_origins=_origins(os.environ.get("CORS_ORIGINS") or DEFAULT_CORS_ORIGINS),
+        cron_secret=os.environ.get("CRON_SECRET") or None,
     )
 
 

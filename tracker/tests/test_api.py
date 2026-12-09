@@ -262,7 +262,8 @@ def test_docs_and_openapi(client):
     tags = {route: spec["paths"][route]["get"]["tags"] for route in spec["paths"]}
     assert tags["/health"] == ["health"]  # listed once in /docs, not also under "stats"
     assert tags["/connections"] == ["connections"]
-    assert all(t == ["stats"] for route, t in tags.items() if route not in ("/health", "/connections"))
+    assert all(t == ["stats"] for route, t in tags.items() if route not in ("/health", "/connections", "/status"))
+    assert tags["/status"] == ["status"]
 
 
 # --- /connections: fake search_connections ---
@@ -643,3 +644,177 @@ def test_e2e_connections_seeded_direct_train(real_search_client):
     # Weekend search sees nothing of this weekday history.
     r2 = client.get("/connections", params={"from_eva": EVA, "to_eva": FRA, "depart_after": "08:00", "day": "weekend"})
     assert r2.json()["options"] == []
+
+
+# --- /status and /internal/collect (week 7) ---
+
+import json  # noqa: E402
+from datetime import UTC  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from tracker.collector.job import STALE_MINUTES, CollectionReport  # noqa: E402
+from tracker.collector.poller import CycleResult  # noqa: E402
+from tracker.db.models import StopEvent  # noqa: E402
+from tracker.db.session import create_schema  # noqa: E402
+from tracker.stations import STATIONS  # noqa: E402
+
+
+@pytest.fixture
+def db_factory():
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    create_schema(engine)
+    return sessionmaker(engine, expire_on_commit=False)
+
+
+def _store(factory, updated_at, stop_id="x"):
+    with factory() as s:
+        s.add(StopEvent(eva=EVA, stop_id=stop_id, station="Stuttgart Hbf", updated_at=updated_at))
+        s.commit()
+
+
+def test_status_empty_database_is_stale(db_factory):
+    r = TestClient(create_app(db_factory, clock=lambda: NOW)).get("/status")
+    assert r.status_code == 200
+    assert r.json() == {"last_collected_at": None, "minutes_since": None, "stale": True, "stations": len(STATIONS)}
+
+
+def test_status_fresh_data_reads_sqlite_naive_as_berlin(db_factory):
+    _store(db_factory, NOW - timedelta(minutes=7, seconds=30))  # SQLite returns it naive (Berlin wall time)
+    body = TestClient(create_app(db_factory, clock=lambda: NOW)).get("/status").json()
+    assert body["minutes_since"] == 7
+    assert body["stale"] is False
+    last = datetime.fromisoformat(body["last_collected_at"])
+    assert last.utcoffset() == timedelta(0)
+    assert last == NOW - timedelta(minutes=7, seconds=30)
+
+
+def test_status_stale_after_threshold(db_factory):
+    _store(db_factory, NOW - timedelta(minutes=STALE_MINUTES))
+    body = TestClient(create_app(db_factory, clock=lambda: NOW)).get("/status").json()
+    assert body["stale"] is False  # exactly at the limit
+    _store(db_factory, NOW - timedelta(minutes=STALE_MINUTES + 1), stop_id="old")  # older row does not change the max
+    assert TestClient(create_app(db_factory, clock=lambda: NOW + timedelta(minutes=1))).get("/status").json()["stale"] is True
+
+
+SECRET = "cron-s3cret"
+
+
+@pytest.fixture
+def cron(monkeypatch, db_factory):
+    monkeypatch.setenv("CRON_SECRET", SECRET)
+    monkeypatch.setenv("DB_CLIENT_ID", "the-id")
+    monkeypatch.setenv("DB_API_KEY", "the-key")
+    seen: dict = {}
+
+    class FakeClient:
+        def __init__(self, client_id, api_key, **kw):
+            seen["creds"] = (client_id, api_key)
+
+        def close(self):
+            seen["closed"] = True
+
+    def fake_run_once(client, factory, **kw):
+        seen.update(client=client, factory=factory, kw=kw)
+        return seen.get("report") or CollectionReport(
+            skipped=False, results=[CycleResult("8000096", 4), CycleResult("8000105", 0, "boom")]
+        )
+
+    monkeypatch.setattr(routes, "TimetablesClient", FakeClient)
+    monkeypatch.setattr(routes, "run_once", fake_run_once)
+    seen["app"] = TestClient(create_app(db_factory, clock=lambda: NOW))
+    return seen
+
+
+def _auth(token=SECRET):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_collect_rejects_missing_and_wrong_token(cron):
+    app = cron["app"]
+    assert app.post("/internal/collect").status_code == 401
+    assert app.post("/internal/collect", headers=_auth("nope")).status_code == 401
+    assert app.post("/internal/collect", headers={"Authorization": SECRET}).status_code == 401
+    assert "client" not in cron
+
+
+def test_collect_accepts_get_and_post_only(cron):
+    assert cron["app"].get("/internal/collect", headers=_auth()).status_code == 200
+    assert cron["app"].put("/internal/collect", headers=_auth()).status_code == 405
+
+
+def test_collect_503_without_secret(cron, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "")
+    r = cron["app"].post("/internal/collect", headers=_auth(""))
+    assert r.status_code == 503
+    assert "client" not in cron
+
+
+def test_collect_503_without_api_credentials(cron, monkeypatch):
+    monkeypatch.setenv("DB_API_KEY", "")
+    r = cron["app"].post("/internal/collect", headers=_auth())
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Collection is not configured"
+    assert SECRET not in r.text and "the-id" not in r.text
+
+
+def test_collect_runs_job_with_settings(cron, db_factory):
+    r = cron["app"].post("/internal/collect", headers=_auth())
+    assert r.status_code == 200
+    assert r.json() == {
+        "skipped": False,
+        "stations": [
+            {"eva": "8000096", "stops_saved": 4, "error": None},
+            {"eva": "8000105", "stops_saved": 0, "error": "boom"},
+        ],
+    }
+    assert cron["creds"] == ("the-id", "the-key")
+    assert cron["factory"] is db_factory
+    assert cron["kw"]["stations"] == STATIONS
+    assert cron["kw"]["archive_dir"] is None
+    assert cron["closed"] is True
+
+
+def test_collect_returns_500_when_every_station_failed(cron):
+    cron["report"] = CollectionReport(
+        skipped=False, results=[CycleResult("8000096", 0, "x" * 500), CycleResult("8000105", 0, "boom")]
+    )
+    r = cron["app"].post("/internal/collect", headers=_auth())
+    assert r.status_code == 500
+    body = r.json()
+    assert len(body["stations"][0]["error"]) == 200
+    assert body["skipped"] is False
+    assert cron["closed"] is True
+
+
+def test_collect_reports_skipped_run(cron):
+    cron["report"] = CollectionReport(skipped=True)
+    r = cron["app"].post("/internal/collect", headers=_auth())
+    assert r.json() == {"skipped": True, "stations": []}
+    assert cron["closed"] is True
+
+
+def test_collect_closes_client_when_job_fails(cron, monkeypatch):
+    def boom(client, factory, **kw):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(routes, "run_once", boom)
+    with pytest.raises(RuntimeError):
+        cron["app"].post("/internal/collect", headers=_auth())
+    assert cron["closed"] is True
+
+
+def test_openapi_has_status_but_hides_internal_collect(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/status" in paths
+    assert "/internal/collect" not in paths
+
+
+def test_vercel_json_schedules_collection():
+    config = json.loads((Path(__file__).parents[2] / "vercel.json").read_text())
+    assert config["framework"] == "fastapi"
+    assert config["regions"] == ["fra1"]
+    assert config["schedules"]["collect"] == {"schedule": "*/15 * * * *", "path": "/internal/collect"}

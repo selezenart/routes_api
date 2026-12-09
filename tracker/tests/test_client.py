@@ -77,3 +77,60 @@ def test_errors_raise_without_leaking_the_key(status):
 
     assert err.value.status_code == status
     assert "my-key" not in str(err.value)
+
+
+class FakeTime:
+    def __init__(self):
+        self.now = 100.0
+        self.sleeps: list[float] = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def test_min_interval_spaces_consecutive_requests():
+    fake = FakeTime()
+    client = TimetablesClient(
+        "id", "key", transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<timetable/>")),
+        min_interval=1.0, clock=fake.clock, sleep=fake.sleep,
+    )
+    client.full_changes("1")  # first request never waits
+    fake.now += 0.25
+    client.full_changes("2")
+    fake.now += 5
+    client.full_changes("3")  # already far enough apart
+    assert fake.sleeps == [0.75]
+
+
+def test_no_throttle_by_default_and_configure_never_loosens():
+    fake = FakeTime()
+    client = TimetablesClient(
+        "id", "key", transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<timetable/>")),
+        clock=fake.clock, sleep=fake.sleep,
+    )
+    client.full_changes("1")
+    client.full_changes("2")
+    assert fake.sleeps == []
+    client.configure_throttle(2.0)
+    client.configure_throttle(0.5)
+    assert client.min_interval == 2.0
+
+
+def test_error_carries_numeric_retry_after():
+    def handler(request):
+        return httpx.Response(429, headers={"Retry-After": "12"})
+
+    with make_client(handler) as client, pytest.raises(TimetablesError) as caught:
+        client.full_changes("1")
+    assert caught.value.retry_after == 12.0
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, {"Retry-After": "-3"}])
+def test_retry_after_ignored_when_missing_or_not_seconds(headers):
+    with make_client(lambda r: httpx.Response(429, headers=headers)) as client, pytest.raises(TimetablesError) as caught:
+        client.full_changes("1")
+    assert caught.value.retry_after is None

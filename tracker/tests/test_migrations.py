@@ -153,3 +153,20 @@ def test_downgrade_to_0001_drops_stats_columns(alembic_cfg):
         engine.dispose()
     assert not columns & {"planned_time", "delay_minutes", "hour_berlin", "weekday_berlin"}
     assert indexes == {"ix_stop_events_eva", "ix_stop_events_line"}
+
+
+def test_0003_creates_plan_hours_and_downgrades(alembic_cfg):
+    cfg, url = alembic_cfg
+    command.upgrade(cfg, "head")
+    engine = create_engine(url)
+    try:
+        insp = inspect(engine)
+        columns = {c["name"] for c in insp.get_columns("plan_hours")}
+        pk = insp.get_pk_constraint("plan_hours")["constrained_columns"]
+    finally:
+        engine.dispose()
+    assert columns == {"eva", "hour_start", "fetched_at", "stops"}
+    assert pk == ["eva", "hour_start"]
+    command.downgrade(cfg, "0002")
+    assert "plan_hours" not in _tables(url)
+    assert "stop_events" in _tables(url)
