@@ -10,7 +10,7 @@ from sqlalchemy import select
 from tracker.collector.parser import BERLIN, Event, Stop
 from tracker.db.models import StopEvent
 from tracker.db.session import create_schema, make_engine, make_session_factory
-from tracker.db.stats import hour_stats, line_stats, station_stats
+from tracker.db.stats import MIN_STOPS_FOR_RANKING, hour_stats, line_stats, station_stats
 from tracker.db.store import upsert_stops
 
 START = datetime(2026, 11, 10, 0, 0, tzinfo=BERLIN)
@@ -171,3 +171,16 @@ def test_period_spanning_dst_change(session):
     assert [(h.hour, h.stops) for h in hour_stats(session, start, end, now)] == [
         (0, 1), (1, 1), (3, 1), (23, 1)]
     assert station_stats(session, start, end, now)[0].stops == 4
+
+
+def test_line_ranking_ignores_lines_with_too_few_stops(session):
+    # One ICE stop 99 min late must not top the "worst lines" list.
+    put(session, "1", "A", stop("x", "ICE 221", late=99),
+        stop("a", "RE8", late=8), stop("b", "RE8", late=9), stop("c", "RE8", late=7))
+
+    ranked = line_stats(session, START, END, NOW, min_stops=MIN_STOPS_FOR_RANKING)
+    everything = line_stats(session, START, END, NOW)
+
+    assert MIN_STOPS_FOR_RANKING == 3
+    assert [x.line for x in ranked] == ["RE8"]
+    assert [x.line for x in everything] == ["ICE 221", "RE8"]  # direct lookups still see it

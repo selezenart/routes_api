@@ -21,6 +21,9 @@ from tracker.collector.parser import BERLIN
 from tracker.db.models import StopEvent as S
 
 LATE_MINUTES = 6  # same threshold as tracker.cli.LATE_MINUTES
+# A line needs this many counted stops to be ranked (worst lines, line list); one very late
+# stop says nothing about a line. Same idea as MIN_RUNS in tracker.routing.search.
+MIN_STOPS_FOR_RANKING = 3
 
 _ok = S.cancelled.is_(False)
 _STOPS = func.count()
@@ -79,11 +82,14 @@ def station_stats(
 
 def line_stats(
     session: Session, start: datetime, end: datetime, now: datetime, *, eva: str | None = None,
-    line: str | None = None, limit: int | None = None,
+    line: str | None = None, limit: int | None = None, min_stops: int = 1,
 ) -> list[LineStats]:
-    """One row per line (optionally only at ``eva`` / only ``line``), worst avg delay first."""
+    """One row per line with at least ``min_stops`` stops, worst avg delay first.
+
+    Optionally only at ``eva`` / only ``line``. Rankings pass ``MIN_STOPS_FOR_RANKING``.
+    """
     query = _query(S.line, start=start, end=end, now=now, eva=eva, line=line)
-    query = _worst_first(query.where(S.line.is_not(None)), S.line)
+    query = _worst_first(query.where(S.line.is_not(None)).having(_STOPS >= min_stops), S.line)
     if limit is not None:
         query = query.limit(limit)
     return [LineStats(line=r.line, **_summary(r)) for r in session.execute(query)]

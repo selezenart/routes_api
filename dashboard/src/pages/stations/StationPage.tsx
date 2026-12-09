@@ -42,7 +42,7 @@ export default function StationPage() {
           )}
           <h2>Worst lines</h2>
           {state.data.worst_lines.length === 0 ? (
-            <p>No lines recorded in this period.</p>
+            <p>No line has enough stops in this period to be ranked.</p>
           ) : (
             <div className="table-wrap">
               <table className="data-table">
@@ -70,7 +70,8 @@ export default function StationPage() {
             </div>
           )}
           <p className="note">
-            On time means under 6 minutes late. Only stops seen by the collector count.
+            On time means under 6 minutes late. Only stops seen by the collector count. Lines
+            need at least 3 stops in the period to be ranked.
           </p>
         </>
       )}
