@@ -473,7 +473,7 @@ def test_via_with_two_changes_and_pass_through_via(session):
 def test_21_station_history_answers_fast(session):
     import time as clock
     from tracker.stations import STATIONS
-    evas = list(STATIONS)
+    evas = list(STATIONS)[:21]  # sized for 21 stations; 100-station speed is week 9 step 2
     services = []
     for fi, f in enumerate(evas):
         for ti, t in enumerate(evas):

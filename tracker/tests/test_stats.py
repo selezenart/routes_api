@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 
 from tracker.collector.parser import BERLIN, Event, Stop
-from tracker.db.models import StopEvent
+from tracker.db.models import MonthlyStats, RetentionState, StopEvent
 from tracker.db.session import create_schema, make_engine, make_session_factory
 from tracker.db.stats import MIN_STOPS_FOR_RANKING, hour_stats, line_stats, station_stats
 from tracker.db.store import upsert_stops
@@ -184,3 +184,123 @@ def test_line_ranking_ignores_lines_with_too_few_stops(session):
     assert MIN_STOPS_FOR_RANKING == 3
     assert [x.line for x in ranked] == ["RE8"]
     assert [x.line for x in everything] == ["ICE 221", "RE8"]  # direct lookups still see it
+
+
+# --- week 9: monthly_stats for the part of a period before the raw boundary ---
+
+BOUNDARY = date(2026, 11, 10)  # raw rows from this Berlin day on; START is exactly this day
+
+
+def monthly(session, month, eva="1", line="RE8", hour=10, *, station="A", stops=4, cancelled=1,
+            judged=3, on_time=2, delay_sum=12, delay_count=3, day_type="weekday"):
+    session.add(MonthlyStats(
+        month=month, eva=eva, line=line, hour_berlin=hour, day_type=day_type, station=station,
+        stops=stops, cancelled=cancelled, judged=judged, on_time=on_time, delay_sum=delay_sum,
+        delay_count=delay_count,
+    ))
+    session.commit()
+
+
+def set_boundary(session, day=BOUNDARY):
+    session.add(RetentionState(id=1, rolled_until=day, updated_at=NOW))
+    session.commit()
+
+
+P_START = datetime(2026, 10, 20, tzinfo=BERLIN)
+
+
+def test_mixed_period_adds_raw_and_monthly(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1))
+    put(session, "1", "A2", stop("a", late=2), stop("b", late=8))
+    [s] = station_stats(session, P_START, END, NOW)
+    assert (s.eva, s.name, s.stops, s.cancelled) == ("1", "A2", 6, 1)  # max(name) across parts
+    assert s.on_time_share == 3 / 5  # (2 + 1) on time of (3 + 2) judged
+    assert s.avg_delay_minutes == 4.4  # (12 + 2 + 8) / (3 + 2)
+
+
+def test_month_overlap_counts_partial_months_whole(session):
+    set_boundary(session)
+    monthly(session, date(2026, 9, 1), stops=10)  # ends before start's month: out
+    monthly(session, date(2026, 10, 1), stops=5)  # start is Oct 20: whole October counts
+    monthly(session, date(2026, 11, 1), stops=7)  # Nov 1 < boundary: counts
+    monthly(session, date(2026, 12, 1), stops=100)  # at/after the boundary: out
+    [s] = station_stats(session, P_START, END, NOW)
+    assert s.stops == 12
+
+
+def test_period_ending_before_boundary_stops_monthly_at_end(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), stops=5)
+    monthly(session, date(2026, 11, 1), stops=7)
+    [s] = station_stats(session, P_START, datetime(2026, 10, 25, tzinfo=BERLIN), NOW)
+    assert s.stops == 5
+
+
+def test_no_boundary_ignores_monthly_rows(session):
+    monthly(session, date(2026, 10, 1))
+    put(session, "1", "A", stop("a"))
+    [s] = station_stats(session, P_START, END, NOW)
+    assert s.stops == 1
+
+
+def test_start_at_or_after_boundary_uses_raw_only(session):
+    set_boundary(session)
+    monthly(session, date(2026, 11, 1), stops=50)
+    put(session, "1", "A", stop("a"))
+    [s] = station_stats(session, START, END, NOW)  # START == boundary day
+    assert s.stops == 1
+    assert hour_stats(session, START, END, NOW)[0].stops == 1
+
+
+def test_empty_line_in_monthly_is_skipped_by_line_stats(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), line="", stops=9)
+    monthly(session, date(2026, 10, 1), line="S4", stops=3, cancelled=0, judged=3, on_time=3,
+            delay_sum=0, delay_count=3)
+    assert [x.line for x in line_stats(session, P_START, END, NOW)] == ["S4"]
+    [s] = station_stats(session, P_START, END, NOW)  # '' line still counts for the station
+    assert s.stops == 12
+
+
+def test_monthly_without_delays_gives_none_average(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), stops=2, cancelled=2, judged=0, on_time=0, delay_sum=0,
+            delay_count=0)
+    [s] = station_stats(session, P_START, END, NOW)
+    assert (s.stops, s.cancelled, s.on_time_share, s.avg_delay_minutes) == (2, 2, None, None)
+
+
+def test_eva_and_line_filters_apply_to_monthly_rows(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), eva="1", line="RE8", stops=4)
+    monthly(session, date(2026, 10, 1), eva="2", line="S4", station="B", stops=6)
+    assert [s.eva for s in station_stats(session, P_START, END, NOW, eva="2")] == ["2"]
+    [s] = station_stats(session, P_START, END, NOW, line="RE8")
+    assert (s.eva, s.stops) == ("1", 4)
+    assert [x.line for x in line_stats(session, P_START, END, NOW, eva="2")] == ["S4"]
+    assert [x.line for x in line_stats(session, P_START, END, NOW, line="RE8")] == ["RE8"]
+
+
+def test_line_stats_mixed_min_stops_limit_and_order(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), line="RE8", stops=2, judged=2, on_time=2, delay_sum=2,
+            delay_count=2, cancelled=0)
+    monthly(session, date(2026, 10, 1), line="S4", stops=5, judged=5, on_time=0, delay_sum=50,
+            delay_count=5, cancelled=0)
+    put(session, "1", "A", stop("a", "RE8", late=20))
+    assert [x.line for x in line_stats(session, P_START, END, NOW)] == ["S4", "RE8"]  # 10.0 > 7.3
+    assert [x.line for x in line_stats(session, P_START, END, NOW, min_stops=4)] == ["S4"]
+    assert [x.line for x in line_stats(session, P_START, END, NOW, limit=1)] == ["S4"]
+
+
+def test_hour_stats_over_monthly_rows(session):
+    set_boundary(session)
+    monthly(session, date(2026, 10, 1), hour=8, stops=2, cancelled=0, judged=2, on_time=1,
+            delay_sum=10, delay_count=2)
+    monthly(session, date(2026, 10, 1), hour=10, stops=4)
+    put(session, "1", "A", stop("a", late=0))  # hour 10 raw
+    hours = hour_stats(session, P_START, END, NOW)
+    assert [h.hour for h in hours] == [8, 10]
+    assert hours[0].on_time_share == 0.5 and hours[0].avg_delay_minutes == 5.0
+    assert hours[1].stops == 5

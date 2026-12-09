@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, Index, Integer, SmallInteger, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, Index, Integer, SmallInteger, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -67,3 +67,39 @@ class PlanHour(Base):
     hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     stops: Mapped[int] = mapped_column(Integer)  # planned stops that hour had
+
+
+class MonthlyStats(Base):
+    """Stop counts rolled up from stop_events older than the raw window (week 9, step 1).
+
+    One row per (Berlin month, station, line, Berlin hour, day type). Only observed stops are
+    rolled up (``updated_at >= planned_time``, same rule as tracker.db.stats). ``line`` is ''
+    for stops without a line (a primary key column cannot be NULL). Sums are additive: rolling
+    up another day adds to the row, so a month fills day by day.
+    """
+
+    __tablename__ = "monthly_stats"
+
+    month: Mapped[date] = mapped_column(Date, primary_key=True)  # first day of the Berlin month
+    eva: Mapped[str] = mapped_column(String(16), primary_key=True)
+    line: Mapped[str] = mapped_column(String(32), primary_key=True)  # '' = no line
+    hour_berlin: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    day_type: Mapped[str] = mapped_column(String(8), primary_key=True)  # 'weekday' | 'weekend'
+    station: Mapped[str] = mapped_column(String(128))  # latest name seen
+    stops: Mapped[int] = mapped_column(Integer)  # observed stops
+    cancelled: Mapped[int] = mapped_column(Integer)
+    judged: Mapped[int] = mapped_column(Integer)  # not cancelled
+    on_time: Mapped[int] = mapped_column(Integer)  # not cancelled and delay < LATE_MINUTES
+    delay_sum: Mapped[int] = mapped_column(Integer)  # sum of delay_minutes over judged, non-null
+    delay_count: Mapped[int] = mapped_column(Integer)  # how many delays delay_sum adds up
+
+
+class RetentionState(Base):
+    """Single row (id = 1): raw stop_events before ``rolled_until`` (Berlin day) were rolled up
+    into monthly_stats and deleted. No row = nothing rolled up yet."""
+
+    __tablename__ = "retention_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rolled_until: Mapped[date] = mapped_column(Date)  # exclusive
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

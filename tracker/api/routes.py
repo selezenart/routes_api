@@ -36,8 +36,9 @@ from tracker.stations import STATIONS
 router = APIRouter()
 
 SessionDep = Annotated[Session, Depends(get_session)]
+OLD_DAYS_NOTE = "Days older than 14 days are counted in whole months."
 PeriodDep = Annotated[PeriodRange, Depends(get_period)]
-CONNECTION_DAYS = 28
+CONNECTION_DAYS = 14
 _HHMM = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
 
@@ -46,7 +47,7 @@ def get_connection_period(
     from_: Annotated[date | None, Query(alias="from", description="First day (Europe/Berlin), inclusive")] = None,
     to: Annotated[date | None, Query(description="Last day (Europe/Berlin), inclusive")] = None,
 ) -> PeriodRange:
-    """Like ``get_period`` (same validation), but the default is the last 28 days."""
+    """Like ``get_period`` (same validation), but the default is the last 14 days."""
     last = to or clock().astimezone(BERLIN).date()
     first = from_ or last - timedelta(days=CONNECTION_DAYS - 1)
     return get_period(clock, first, last)
@@ -64,13 +65,13 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/stations", summary="All stations, worst delay first", tags=["stats"])
+@router.get("/stations", summary="All stations, worst delay first", description=OLD_DAYS_NOTE, tags=["stats"])
 def stations(session: SessionDep, p: PeriodDep) -> StationList:
     rows = station_stats(session, p.start, p.end, p.now)
     return StationList(period=_period(p), stations=rows)
 
 
-@router.get("/stations/{eva}", summary="One station: by hour and worst lines", tags=["stats"])
+@router.get("/stations/{eva}", summary="One station: by hour and worst lines", description=OLD_DAYS_NOTE, tags=["stats"])
 def station_detail(eva: str, session: SessionDep, p: PeriodDep) -> StationDetail:
     if eva not in STATIONS:
         raise HTTPException(404, f"Unknown station {eva}")
@@ -88,7 +89,7 @@ def station_detail(eva: str, session: SessionDep, p: PeriodDep) -> StationDetail
     )
 
 
-@router.get("/lines", summary="All lines, worst delay first", tags=["stats"])
+@router.get("/lines", summary="All lines, worst delay first", description=OLD_DAYS_NOTE, tags=["stats"])
 def lines(session: SessionDep, p: PeriodDep) -> LineList:
     return LineList(
         period=_period(p),
@@ -96,7 +97,7 @@ def lines(session: SessionDep, p: PeriodDep) -> LineList:
     )
 
 
-@router.get("/lines/{line}", summary="One line: by station and hour", tags=["stats"])
+@router.get("/lines/{line}", summary="One line: by station and hour", description=OLD_DAYS_NOTE, tags=["stats"])
 def line_detail(line: str, session: SessionDep, p: PeriodDep) -> LineDetail:
     rows = line_stats(session, p.start, p.end, p.now, line=line)
     if not rows or rows[0].stops == 0:
