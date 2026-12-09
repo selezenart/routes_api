@@ -496,10 +496,78 @@
           }
         }
       }
+    },
+    "/status": {
+      "get": {
+        "tags": [
+          "status"
+        ],
+        "summary": "When data was last collected",
+        "operationId": "status_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStatus"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "CollectionStatus": {
+        "properties": {
+          "last_collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Collected At",
+            "description": "Latest time the collector saved a stop (UTC); null when nothing is stored"
+          },
+          "minutes_since": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes Since",
+            "description": "Whole minutes since last_collected_at"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "True when nothing was collected for more than 60 minutes"
+          },
+          "stations": {
+            "type": "integer",
+            "title": "Stations",
+            "description": "Number of stations the collector polls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "last_collected_at",
+          "minutes_since",
+          "stale",
+          "stations"
+        ],
+        "title": "CollectionStatus"
+      },
       "ConnectionLeg": {
         "properties": {
           "line": {

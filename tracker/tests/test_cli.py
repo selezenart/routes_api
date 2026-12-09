@@ -189,8 +189,8 @@ def test_collect_survives_unexpected_error_in_first_cycle(tmp_path, plan_xml, fc
         ["collect", "--once", "--stations", "8000157"], client, make_session_factory(engine), tmp_path
     )
 
-    assert code == 0
-    assert "plan error" in output
+    assert code == 1  # the only station reported an error (plan), changes were still stored
+    assert "error: plan:" in output
 
 
 def test_collect_keeps_per_request_http_logs_quiet(tmp_path, plan_xml, fchg_xml):
@@ -208,3 +208,21 @@ def test_collect_keeps_per_request_http_logs_quiet(tmp_path, plan_xml, fchg_xml)
 
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
     assert logging.getLogger("tracker.collector").level == logging.NOTSET  # not muted, inherits root
+
+
+def test_collect_once_prints_skipped_when_lock_is_held(tmp_path, plan_xml, fchg_xml, monkeypatch):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def held(session):
+        yield False
+
+    monkeypatch.setattr("tracker.collector.job.collection_lock", held)
+    engine = make_engine("sqlite:///:memory:")
+    create_schema(engine)
+    code, output = run_collect(
+        ["collect", "--once", "--stations", "8000157"],
+        collect_client(plan_xml, fchg_xml), make_session_factory(engine), tmp_path,
+    )
+    assert code == 0
+    assert output == "skipped: another collection is running\n"

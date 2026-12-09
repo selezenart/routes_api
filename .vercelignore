@@ -1,10 +1,10 @@
-# Only the API is deployed from the repo root; the dashboard is its own Vercel project.
+# Applies to both Vercel projects (API from the repo root, dashboard from dashboard/),
+# so never list dashboard/ here or the dashboard build loses its files.
 .venv
 .git
 .github
 .claude
 CLAUDE.md
-dashboard
 data
 tracker/tests
 tracker.db

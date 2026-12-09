@@ -106,10 +106,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When data was last collected */
+        get: operations["status_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CollectionStatus */
+        CollectionStatus: {
+            /**
+             * Last Collected At
+             * @description Latest time the collector saved a stop (UTC); null when nothing is stored
+             */
+            last_collected_at: string | null;
+            /**
+             * Minutes Since
+             * @description Whole minutes since last_collected_at
+             */
+            minutes_since: number | null;
+            /**
+             * Stale
+             * @description True when nothing was collected for more than 60 minutes
+             */
+            stale: boolean;
+            /**
+             * Stations
+             * @description Number of stations the collector polls
+             */
+            stations: number;
+        };
         /** ConnectionLeg */
         ConnectionLeg: {
             /** Line */
@@ -616,6 +656,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionStatus"];
                 };
             };
         };

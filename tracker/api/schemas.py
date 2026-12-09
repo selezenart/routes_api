@@ -9,7 +9,7 @@ A stop's delay is its departure delay, or its arrival delay if the train ends th
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -124,3 +124,15 @@ class ConnectionSearch(BaseModel):
     max_minutes: int | None = Field(default=None, description="Longest planned travel time allowed")
     options: list[ConnectionOption] = Field(description="Best first (earliest expected arrival), at most 3")
     message: str | None = Field(default=None, description="Why options is empty, if it is")
+
+
+# --- Week 7: collection status ----------------------------------------------------------------
+
+
+class CollectionStatus(BaseModel):
+    last_collected_at: datetime | None = Field(
+        description="Latest time the collector saved a stop (UTC); null when nothing is stored"
+    )
+    minutes_since: int | None = Field(description="Whole minutes since last_collected_at")
+    stale: bool = Field(description="True when nothing was collected for more than 60 minutes")
+    stations: int = Field(description="Number of stations the collector polls")

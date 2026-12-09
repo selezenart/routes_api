@@ -61,11 +61,7 @@ class Poller:
         self._plans: dict[str, dict[datetime, list[Stop]]] = {eva: {} for eva in self._stations}
 
     def _window_hours(self, now: datetime) -> list[datetime]:
-        """Start of every hour touched by [now - hours_back, now + hours_ahead]."""
-        first = _hour_start(now - timedelta(hours=self._hours_back))
-        last = _hour_start(now + timedelta(hours=self._hours_ahead))
-        count = int((last - first) / timedelta(hours=1)) + 1
-        return [first + timedelta(hours=i) for i in range(count)]
+        return window_hours(now, self._hours_back, self._hours_ahead)
 
     def refresh_plans(self) -> list[CycleResult]:
         """Fetch planned hours in [now - hours_back, now + hours_ahead] not cached yet.
@@ -121,11 +117,7 @@ class Poller:
                 xml = call_with_retries(lambda: self._client.full_changes(eva), sleep=self._sleep)
                 self._archive(eva, "fchg", now, xml)
                 planned = [s for stops in self._plans.get(eva, {}).values() for s in stops]
-                stops = [
-                    s
-                    for s in merge(planned, parse_timetable(xml).stops)
-                    if s.planned_time and start <= s.planned_time < end
-                ]
+                stops = merge_window(planned, parse_timetable(xml).stops, start, end)
                 with self._session_factory() as session:
                     saved = upsert_stops(session, eva, name, stops)
                     session.commit()
@@ -139,13 +131,30 @@ class Poller:
         return results
 
     def _archive(self, eva: str, kind: str, fetched_at: datetime, xml: str) -> None:
-        """Archiving is best effort: a full or unwritable disk must not lose data."""
-        if self._archive_dir is None:
-            return
-        try:
-            archive_response(self._archive_dir, eva, kind, fetched_at, xml)
-        except Exception as exc:
-            logger.warning("archiving %s for %s failed: %s", kind, eva, exc)
+        archive_quietly(self._archive_dir, eva, kind, fetched_at, xml)
+
+
+def window_hours(now: datetime, hours_back: int = 2, hours_ahead: int = 2) -> list[datetime]:
+    """Start of every hour touched by [now - hours_back, now + hours_ahead] (UTC, whole hours)."""
+    first = _hour_start(now - timedelta(hours=hours_back))
+    last = _hour_start(now + timedelta(hours=hours_ahead))
+    count = int((last - first) / timedelta(hours=1)) + 1
+    return [first + timedelta(hours=i) for i in range(count)]
+
+
+def merge_window(planned: list[Stop], changes: list[Stop], start: datetime, end: datetime) -> list[Stop]:
+    """Merge changes into planned stops and keep those planned in [start, end)."""
+    return [s for s in merge(planned, changes) if s.planned_time and start <= s.planned_time < end]
+
+
+def archive_quietly(archive_dir: Path | None, eva: str, kind: str, fetched_at: datetime, xml: str) -> None:
+    """Archiving is best effort: a full or unwritable disk must not lose data."""
+    if archive_dir is None:
+        return
+    try:
+        archive_response(archive_dir, eva, kind, fetched_at, xml)
+    except Exception as exc:
+        logger.warning("archiving %s for %s failed: %s", kind, eva, exc)
 
 
 def _hour_start(moment: datetime) -> datetime:
