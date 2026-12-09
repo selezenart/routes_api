@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { stationLabel } from '../../lib/stations'
 import type { DayType } from '../../api/client'
 import { DEFAULT_CHANGES, berlinNow, isMaxMinutes, isTime, todayDayType, type SearchQuery } from './queryParams'
 
@@ -59,7 +60,7 @@ export default function SearchForm({ stations, initial, onSubmit }: Props) {
       <option value="">{placeholder}</option>
       {stations.map((s) => (
         <option key={s.eva} value={s.eva}>
-          {s.name}
+          {stationLabel(s.eva, s.name)}
         </option>
       ))}
     </>

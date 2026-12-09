@@ -11,8 +11,9 @@ API docs: [bahn-delay-tracker-api.vercel.app/docs](https://bahn-delay-tracker-ap
 
 It started in 2021 as a Django route finder that searched hand-entered cities and trains with a
 depth-first search. That idea now runs on real data: a collector records every arrival and
-departure at seven stations in southern Germany, and the search ranks connections by how late
-they usually are, not just by the timetable. (The original Django app is in the git history.)
+departure at 50 stations (45 in Germany, plus Paris, Prague, Amsterdam, Basel and Salzburg for
+cross-border trains), and the search ranks connections by how late they usually are, not just by
+the timetable. (The original Django app is in the git history.)
 
 ![Connection search: options ranked by expected arrival, with on-time chance and transfer risk](docs/screenshots/search.jpg)
 
@@ -25,6 +26,8 @@ they usually are, not just by the timetable. (The original Django app is in the 
 - **Delay statistics.** Per station, line and hour of day: average delay, on-time share
   (under 6 minutes, DB's own definition) and cancellations. Only stops the collector actually
   saw at or after their planned time count, so gaps in collection never look punctual.
+- **Stations abroad.** Only the trains Deutsche Bahn reports are known there, mostly
+  cross-border long-distance services, so they work for international connections from Germany.
 - **Continuous collection.** Planned timetables and the change feed for every station, retries
   with backoff, one failing station never stops the others.
 - **Dashboard.** React + TypeScript single-page app on top of the API, with API types generated

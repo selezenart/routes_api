@@ -118,3 +118,9 @@
   color: var(--text);
   font-size: 0.9rem;
 }
+
+.connection-abroad {
+  margin: 0.5rem 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}

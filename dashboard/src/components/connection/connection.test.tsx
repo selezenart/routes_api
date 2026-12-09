@@ -145,3 +145,16 @@ describe('ConnectionResults disclaimer', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/not a guarantee/i)
   })
 })
+
+describe('ConnectionResults abroad note', () => {
+  it('explains the limited data when the start or destination is abroad', () => {
+    render(<ConnectionResults data={search([option({})], { to_eva: '8700011', to_name: 'Paris Est' })} departAfter="08:00" onDepartAfter={() => {}} />)
+    expect(screen.getByText(/Paris Est is outside Germany/)).toBeInTheDocument()
+    expect(screen.getByText(/mostly cross-border long-distance/)).toBeInTheDocument()
+  })
+
+  it('stays quiet for stations in Germany', () => {
+    render(<ConnectionResults data={search([option({})])} departAfter="08:00" onDepartAfter={() => {}} />)
+    expect(screen.queryByText(/outside Germany/)).not.toBeInTheDocument()
+  })
+})
