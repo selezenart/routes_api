@@ -189,16 +189,17 @@ def test_warm_run_makes_one_fchg_per_station(env):
     api, _, factory, run = env
     from tracker.stations import STATIONS
 
-    assert len(STATIONS) == 21
+    n = len(STATIONS)
+    assert n >= 21
     run(stations=STATIONS)
-    assert api.count("plan") == 21 * 5 and api.count("fchg") == 21
+    assert api.count("plan") == n * 5 and api.count("fchg") == n
     api.paths.clear()
     report = run(stations=STATIONS, now=NOW + timedelta(minutes=5))
-    assert api.count("plan") == 0 and api.count("fchg") == 21
-    assert len(report.results) == 21 and all(r.error is None for r in report.results)
+    assert api.count("plan") == 0 and api.count("fchg") == n
+    assert len(report.results) == n and all(r.error is None for r in report.results)
     api.paths.clear()
     run(stations=STATIONS, now=NOW + timedelta(hours=1, minutes=5))
-    assert api.count("plan") == 21 and api.count("fchg") == 21
+    assert api.count("plan") == n and api.count("fchg") == n
 
 
 def test_only_given_stations_are_written(env):

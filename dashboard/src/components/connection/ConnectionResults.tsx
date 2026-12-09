@@ -1,5 +1,6 @@
 import type { ConnectionSearch } from '../../api/client'
 import { isTime, stepTimes } from '../../pages/search/queryParams'
+import { isAbroad } from '../../lib/stations'
 import ConnectionCard from './ConnectionCard'
 
 interface Props {
@@ -19,6 +20,22 @@ function Disclaimer() {
       These are predictions from past delays, not a guarantee. For live information on your trip,
       such as cancellations, platform changes or replacement buses (Schienenersatzverkehr), use{' '}
       <a href={DB_NAVIGATOR}>DB Navigator</a> or bahn.de.
+    </p>
+  )
+}
+
+/** Stations abroad only have the trains DB reports, so say so when the search touches one. */
+function AbroadNote({ data }: { data: ConnectionSearch }) {
+  const names = [
+    isAbroad(data.from_eva) ? data.from_name : null,
+    isAbroad(data.to_eva) ? data.to_name : null,
+  ].filter((n): n is string => n !== null)
+  if (names.length === 0) return null
+  return (
+    <p className="connection-abroad">
+      {names.join(' and ')} {names.length === 1 ? 'is' : 'are'} outside Germany. Only trains in
+      Deutsche Bahn's data are included there, mostly cross-border long-distance trains; local
+      trains abroad are missing.
     </p>
   )
 }
@@ -68,6 +85,7 @@ export default function ConnectionResults({ data, departAfter, onDepartAfter }: 
     return (
       <div className="connection-results">
         <p className="connection-empty">{data.message ?? 'No connections found.'}</p>
+        <AbroadNote data={data} />
         <Disclaimer />
         {steps}
       </div>
@@ -78,6 +96,7 @@ export default function ConnectionResults({ data, departAfter, onDepartAfter }: 
       <p className="connection-basis">
         {`History ${data.period.start} to ${data.period.end}. Each leg shows how many observed runs it is based on.`}
       </p>
+      <AbroadNote data={data} />
       <Disclaimer />
       {shown.map((o, i) => (
         <ConnectionCard key={i} option={o} index={i} />
