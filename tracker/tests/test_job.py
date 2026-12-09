@@ -355,3 +355,65 @@ def test_roll_up_skipped_when_out_of_time(env, monkeypatch):
         sleep=lambda s: None, min_interval=0.0, deadline_seconds=240,
     )
     assert report.rollup is None and not called
+
+
+def test_run_once_builds_legs_and_reports_them(env):
+    _, _, factory, run = env
+    report = run()
+    assert report.legs is not None and report.legs.built_until is not None
+
+
+def test_run_once_prunes_legs_up_to_rolled_until(env):
+    from datetime import date
+
+    from tracker.db.models import LegService, RetentionState
+
+    _, _, factory, run = env
+    with factory() as session:
+        session.add(LegService(
+            line="RE1", from_eva=HEILBRONN, to_eva="8000096", dep_min=1, arr_wall=2, duration=1,
+            day_type="weekday", passed="", runs="[]", last_date=date(2026, 9, 1), updated_at=NOW,
+        ))
+        session.add(RetentionState(id=1, rolled_until=date(2026, 10, 1), updated_at=NOW))
+        session.commit()
+    run()
+    with factory() as session:
+        assert session.scalar(select(LegService.id)) is None
+
+
+def test_run_once_survives_build_legs_failure(env, monkeypatch):
+    _, _, factory, run = env
+
+    def boom(session, now, **kwargs):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr("tracker.collector.job.build_legs", boom)
+    report = run()
+    assert report.legs is None and not report.skipped and report.rollup is not None
+
+
+def test_run_once_calls_build_legs_with_time_left(env, monkeypatch):
+    _, _, factory, run = env
+    seen = []
+
+    def fake(session, now, *, time_left):
+        seen.append(time_left())
+        return "report"
+
+    monkeypatch.setattr("tracker.collector.job.build_legs", fake)
+    assert run().legs == "report" and seen == [True]
+
+
+def test_build_legs_skipped_when_out_of_time(env, monkeypatch):
+    api, _, factory, _ = env
+    from tracker.collector.job import run_once
+
+    called = []
+    monkeypatch.setattr("tracker.collector.job.build_legs", lambda *a, **k: called.append(1))
+    ticks = iter(range(100))
+    clock = lambda: NOW + timedelta(seconds=300 * next(ticks))
+    report = run_once(
+        _client(api), factory, stations={HEILBRONN: "Heilbronn Hbf"}, clock=clock,
+        sleep=lambda s: None, min_interval=0.0, deadline_seconds=240,
+    )
+    assert report.legs is None and not called

@@ -13,14 +13,24 @@ built MAX_SPAN at a time over several runs.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import json
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.orm import Session
+
+from tracker.collector.parser import BERLIN
+from tracker.db.models import LegBuildState, LegService
+from tracker.db.models import StopEvent as S
+from tracker.db.retention import RAW_DAYS
+from tracker.routing.search import Run, _day_type, link_runs
+from tracker.stations import STATIONS
 
 OVERLAP = timedelta(hours=3)
 MAX_SPAN = timedelta(hours=24)  # most arrival time one call folds in (bounds backlog work)
+CHUNK = 150  # rows per tuple-IN query: 6 variables each, stays far below any dialect limit
 MAX_TRIP = timedelta(hours=12)  # longest planned A -> B ride: stops this far before the window are loaded
 
 
@@ -33,27 +43,121 @@ class LegBuildReport:
 
 
 def build_legs(session: Session, now: datetime, *, time_left: Callable[[], bool] = lambda: True) -> LegBuildReport:
-    """Fold runs finished in the build window into leg_services. Task A implements this.
+    """Fold runs finished in the build window into leg_services (see the module docstring).
 
-    1. Load observed stops (``updated_at >= planned_time``, planned_time < now) at collected
-       stations with planned_time in [window_start - MAX_TRIP, window_end), columns as
-       ``tracker.routing.search.link_runs`` needs; link them with ``link_runs``.
-    2. Keep runs whose planned arrival is in the window. Group them by service key exactly as
-       ``build_services`` does (same dep_min/arr_wall/duration/day_type rules).
-    3. Load the existing rows for those keys in as few queries as possible (not one per key),
-       replace/insert each run's entry by trip, union ``passed``, update ``last_date``,
-       ``updated_at``; insert new rows. Then set leg_build_state.built_until = window_end.
-    One transaction per call; commit at the end. ``time_left`` is asked before starting.
-    Works on SQLite (tests) and PostgreSQL; Berlin-aware datetimes as elsewhere.
+    One transaction per call; ``time_left`` is asked before starting. Existing rows are loaded
+    in chunks by key (not one query per service). Entries are replaced by trip, ``passed`` is
+    unioned, entries older than the raw window are dropped from touched rows.
     """
-    raise NotImplementedError
+    now = now.astimezone(BERLIN)
+    if not time_left():
+        return LegBuildReport(None, None, 0, 0)
+    state = session.get(LegBuildState, 1)
+    if state is None:
+        first_day = now.date() - timedelta(days=RAW_DAYS - 1)
+        built_until = datetime.combine(first_day, datetime.min.time(), tzinfo=BERLIN)
+    else:
+        built_until = _aware(state.built_until)
+    window_start = built_until - OVERLAP
+    window_end = min(now, built_until + MAX_SPAN)
+    if window_end <= built_until:
+        return LegBuildReport(None, None, 0, 0)
+    rows = session.execute(
+        select(
+            S.eva, S.stop_id, S.line, S.cancelled, S.planned_arrival, S.changed_arrival,
+            S.planned_departure,
+        ).where(
+            S.eva.in_(list(STATIONS)),
+            S.planned_time >= window_start - MAX_TRIP, S.planned_time < window_end,
+            S.planned_time < now, S.updated_at >= S.planned_time,
+        )
+    )
+    groups: dict[tuple, list[Run]] = {}
+    count = 0
+    for run in link_runs(rows):
+        if window_start <= run.arrival < window_end:
+            groups.setdefault(service_key(run)[0], []).append(run)
+            count += 1
+    if not time_left():  # stops are loaded: stop before writing, built_until stays
+        session.rollback()
+        return LegBuildReport(None, None, 0, 0)
+    existing = _load_rows(session, list(groups))
+    keep_from = (now.date() - timedelta(days=RAW_DAYS - 1)).isoformat()
+    changed = 0
+    for key, runs in groups.items():
+        row = existing.get(key)
+        entries: dict[str, list] = {}
+        passed: set[str] = set()
+        if row is not None:
+            entries = {e[2]: e for e in json.loads(row.runs)}
+            passed = {p for p in row.passed.split(",") if p}
+        for run in runs:
+            entries[run.trip] = [run.departure.date().isoformat(), run.arrival_delay, run.trip]
+            passed.update(run.passed)
+        kept = sorted((e for e in entries.values() if e[0] >= keep_from), key=lambda e: (e[0], e[2]))
+        if not kept:  # every entry is older than the raw window
+            if row is not None:
+                session.delete(row)
+                changed += 1
+            continue
+        values = {
+            "runs": json.dumps(kept, separators=(",", ":")),
+            "passed": ",".join(sorted(passed)),
+            "last_date": date.fromisoformat(kept[-1][0]),
+        }
+        if row is None:
+            line, from_eva, to_eva, dep_min, arr_wall, day_type = key
+            session.add(LegService(
+                line=line, from_eva=from_eva, to_eva=to_eva, dep_min=dep_min, arr_wall=arr_wall,
+                duration=service_key(runs[0])[1], day_type=day_type, updated_at=now, **values,
+            ))
+            changed += 1
+        elif any(getattr(row, name) != value for name, value in values.items()):
+            for name, value in values.items():
+                setattr(row, name, value)
+            row.updated_at = now
+            changed += 1
+    if state is None:
+        session.add(LegBuildState(id=1, built_until=window_end))
+    else:
+        state.built_until = window_end
+    session.commit()
+    return LegBuildReport(window_start, window_end, count, changed)
+
+
+def service_key(run: Run) -> tuple[tuple, int]:
+    """((line, from, to, dep_min, arr_wall, day_type), duration) exactly as ``build_services``."""
+    dep_min = run.departure.hour * 60 + run.departure.minute
+    arr_wall = run.arrival.hour * 60 + run.arrival.minute
+    # elapsed minutes on UTC instants: wall-clock subtraction is wrong across DST changes
+    duration = int((run.arrival.astimezone(UTC) - run.departure.astimezone(UTC)).total_seconds() // 60)
+    key = (run.line, run.from_eva, run.to_eva, dep_min, arr_wall, _day_type(run.departure))
+    return key, duration
+
+
+def _aware(value: datetime) -> datetime:
+    """SQLite returns naive Berlin wall time, PostgreSQL aware datetimes."""
+    return value.replace(tzinfo=BERLIN) if value.tzinfo is None else value.astimezone(BERLIN)
+
+
+def _load_rows(session: Session, keys: list[tuple]) -> dict[tuple, LegService]:
+    """Existing rows for ``keys`` in chunked tuple-IN queries."""
+    cols = (LegService.line, LegService.from_eva, LegService.to_eva, LegService.dep_min,
+            LegService.arr_wall, LegService.day_type)
+    size = CHUNK
+    found: dict[tuple, LegService] = {}
+    for i in range(0, len(keys), size):
+        for row in session.scalars(select(LegService).where(tuple_(*cols).in_(keys[i:i + size]))):
+            found[(row.line, row.from_eva, row.to_eva, row.dep_min, row.arr_wall, row.day_type)] = row
+    return found
 
 
 def prune_legs(session: Session, before: date) -> int:
     """Delete leg_services whose ``last_date`` is before ``before``; returns rows deleted.
 
-    Task A implements this; job.py calls it with retention's ``rolled_until`` after roll_up.
     Old entries inside kept rows are dropped by the next build that touches the row; the
     search filters entries by period anyway.
     """
-    raise NotImplementedError
+    deleted = session.execute(delete(LegService).where(LegService.last_date < before)).rowcount
+    session.commit()
+    return deleted

@@ -1,8 +1,8 @@
 """Most reliable connection between two collected stations. Week 4, task A.
 
-Pipeline: load observed past stop events in the period, link them into leg runs by trip id
-(same trip, earlier stop order at A than at B), group runs into services (line, A, B, planned
-departure time of day, day type), then search the station graph for direct connections and
+Pipeline: load precomputed leg services (``leg_services``, built from observed stop events by
+tracker.routing.legs: runs linked by trip id, grouped by line, A, B, planned departure time of
+day, day type), then search the station graph for direct connections and
 connections with up to two changes (DFS over stations, as in the original route finder in
 src/routes/utils.py). A leg that rides through a station already used by the chain (the
 destination, an earlier change, the start) is dropped: nobody travels past the goal and back.
@@ -15,7 +15,8 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
-from datetime import UTC, datetime, time
+import json
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from sqlalchemy import select
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from tracker.api.schemas import ConnectionLeg, ConnectionOption
 from tracker.collector.parser import BERLIN
+from tracker.db.models import LegBuildState, LegService
 from tracker.db.models import StopEvent as S
 from tracker.stations import STATIONS
 
@@ -177,7 +179,7 @@ def load_services(
     session: Session, from_eva: str, to_eva: str, day_type: DayType, start: datetime, end: datetime,
     now: datetime, *, max_transfers: int = 1,
 ) -> list[Service]:
-    """Services from precomputed ``leg_services`` (week 9, step 2, task B implements this).
+    """Services from precomputed ``leg_services`` (week 9, step 2).
 
     Replaces ``build_services(load_runs(...))`` in ``search_connections``. Loads only rows of
     ``day_type`` that a search with ``max_transfers`` can use: services leaving ``from_eva``,
@@ -188,7 +190,43 @@ def load_services(
     cancelled (null count), trips; ``passed`` split from the comma list. Services with no entry
     left are dropped (MIN_RUNS stays the caller's filter).
     """
-    raise NotImplementedError
+    first_day = start.astimezone(BERLIN).date()
+    last_day = (end.astimezone(BERLIN) - timedelta(microseconds=1)).date()
+    now_b = now.astimezone(BERLIN)
+    today, now_min = now_b.date(), now_b.hour * 60 + now_b.minute
+    L = LegService
+    base = L.day_type == day_type
+    rows: dict[int, LegService] = {}
+
+    def fetch(*conds) -> list[LegService]:
+        found = session.scalars(select(L).where(base, *conds)).all()
+        rows.update({r.id: r for r in found})
+        return list(found)
+
+    out = fetch(L.from_eva == from_eva) if max_transfers else fetch(L.from_eva == from_eva, L.to_eva == to_eva)
+    if max_transfers:
+        into = fetch(L.to_eva == to_eva)
+        if max_transfers >= 2:
+            reached = {r.to_eva for r in out} - {to_eva}
+            entries = {r.from_eva for r in into} - {from_eva}
+            if reached and entries:
+                fetch(L.from_eva.in_(reached), L.to_eva.in_(entries))
+    services = []
+    for row in rows.values():
+        service = Service(row.line, row.from_eva, row.to_eva, row.dep_min, row.duration, row.day_type,
+                          passed=set(filter(None, row.passed.split(","))))
+        for day_s, delay, trip in json.loads(row.runs):
+            d = date.fromisoformat(day_s)
+            if not first_day <= d <= last_day or d > today or (d == today and row.dep_min > now_min):
+                continue
+            service.trips.add(trip)
+            if delay is None:
+                service.cancelled += 1
+            else:
+                service.delays.append(delay)
+        if service.runs:
+            services.append(service)
+    return services
 
 
 def build_services(runs: list[Run]) -> list[Service]:
@@ -407,6 +445,16 @@ def score(
                   (first.dep_min - rel_start) % DAY)
 
 
+def legs_ready(session: Session, now: datetime) -> bool:
+    """True when leg_services is built up to at most a day before ``now``."""
+    state = session.get(LegBuildState, 1)
+    if state is None:
+        return False
+    built = state.built_until
+    built = built.replace(tzinfo=BERLIN) if built.tzinfo is None else built.astimezone(BERLIN)
+    return built >= now.astimezone(BERLIN) - timedelta(days=1)
+
+
 def search_connections(
     session: Session,
     from_eva: str,
@@ -438,11 +486,12 @@ def search_connections(
         raise ValueError(f"max_transfers must be 0..{MAX_TRANSFERS}")
     if via_eva is not None and via_eva in (from_eva, to_eva):
         raise ValueError("via_eva must differ from from_eva and to_eva")
-    runs = load_runs(session, start, end, now)
-    services = [
-        s for s in build_services(runs)
-        if s.day_type == day_type and s.runs >= MIN_RUNS
-    ]
+    if legs_ready(session, now):
+        loaded = load_services(session, from_eva, to_eva, day_type, start, end, now,
+                               max_transfers=max_transfers)
+    else:  # backlog still building (e.g. right after deploy): slower, but complete
+        loaded = [s for s in build_services(load_runs(session, start, end, now)) if s.day_type == day_type]
+    services = [s for s in loaded if s.runs >= MIN_RUNS]
     index = index_services(services)
     rel_start = depart_after.hour * 60 + depart_after.minute
     best: dict[tuple, Scored] = {}

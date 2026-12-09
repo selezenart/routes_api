@@ -653,6 +653,10 @@ def test_e2e_connections_seeded_direct_train(real_search_client):
         s.execute(update(StopEvent).values(updated_at=NOW))  # observed after planned time
         s.commit()
 
+    from tracker.tests.test_routing import fill_legs
+
+    with factory() as s:
+        fill_legs(s)
     r = client.get("/connections", params={"from_eva": EVA, "to_eva": FRA, "depart_after": "08:00"})
     assert r.status_code == 200
     body = r.json()
