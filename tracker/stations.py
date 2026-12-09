@@ -8,7 +8,7 @@ endpoint).
 
 Week 9 grew the list to 50: 24 more German stations (access lines and regional hubs) and 5
 stations abroad. EVA numbers were checked by the user on 2026-12-09 with the stations search;
-Aalen and Landshut(Bay) Hbf were not found by name and are confirmed via the plan endpoint.
+Aalen Hbf and Landshut(Bay)Hbf were not found by name and were confirmed via the plan endpoint.
 Stations abroad (UIC country prefix other than 80) only carry the trains DB reports, mostly
 cross-border long-distance services, so they suit international connections from Germany.
 """
@@ -52,7 +52,7 @@ STATIONS: dict[str, str] = {
     # Week 9: Wurttemberg
     "8000235": "Ludwigsburg",
     "8000038": "Bietigheim-Bissingen",
-    "8000002": "Aalen",
+    "8000002": "Aalen Hbf",
     "8000330": "Schwäbisch Hall-Hessental",
     "8000127": "Göppingen",
     # Week 9: Franconia / Upper Palatinate / Bavaria
@@ -62,7 +62,7 @@ STATIONS: dict[str, str] = {
     "8004305": "Neumarkt(Oberpf)",
     "8000078": "Donauwörth",
     "8000139": "Günzburg",
-    "8000217": "Landshut(Bay) Hbf",
+    "8000217": "Landshut(Bay)Hbf",
     "8000115": "Fulda",
     # Week 9: abroad (only DB-reported trains, mostly long-distance)
     "8700011": "Paris Est",
