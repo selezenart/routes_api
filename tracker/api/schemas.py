@@ -91,12 +91,12 @@ class ConnectionLeg(BaseModel):
 class ConnectionOption(BaseModel):
     legs: list[ConnectionLeg]
     transfers: int
-    transfer_minutes: list[int] = Field(description="Planned slack at each transfer station, 5 to 120 minutes")
+    transfer_minutes: list[int] = Field(description="Planned slack at each transfer station (one per change), 5 to 120 minutes")
     planned_departure: str
     planned_arrival: str
     planned_duration_minutes: int
     missed_transfer_share: float | None = Field(
-        description="Share of first-leg runs too late for the transfer; null for direct trains"
+        description="Chance of missing at least one change (changes treated as independent); null for direct trains"
     )
     expected_arrival_delay_minutes: float = Field(
         description=(
@@ -122,6 +122,7 @@ class ConnectionSearch(BaseModel):
         default=None, description="Required stop: transfer there, or a direct train passing it"
     )
     max_minutes: int | None = Field(default=None, description="Longest planned travel time allowed")
+    max_transfers: int = Field(default=1, ge=0, le=2, description="Most changes an option may have")
     options: list[ConnectionOption] = Field(description="Best first (earliest expected arrival), at most 3")
     message: str | None = Field(default=None, description="Why options is empty, if it is")
 
