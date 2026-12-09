@@ -7,6 +7,16 @@ otherwise the delay is just the last prediction).
 Aggregation runs in SQL (GROUP BY), not in Python, and must give the same results on
 SQLite (tests) and PostgreSQL (production): use the precomputed integer columns
 ``hour_berlin``/``delay_minutes`` rather than dialect-specific time functions.
+
+Week 9, step 1 (task B): raw rows before ``tracker.db.retention.rolled_until`` are gone and
+live only in ``monthly_stats``. Let B = that boundary as a Berlin-midnight datetime.
+- Period with ``start >= B`` (or no boundary yet): exactly today's query on stop_events, so
+  results inside the raw window stay identical.
+- Otherwise: stop_events rows as today for [max(start, B), end), plus the monthly_stats rows
+  whose month overlaps [start, min(end, B)) -- whole months, documented in the API. Both parts
+  go into one UNION ALL subquery of per-row counts (stops, cancelled, judged, on_time,
+  delay_sum, delay_count) that is grouped once; avg = sum(delay_sum) / sum(delay_count).
+  ``line`` '' in monthly_stats means no line (line_stats skips it, like NULL today).
 """
 
 from __future__ import annotations
