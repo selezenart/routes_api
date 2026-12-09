@@ -135,6 +135,15 @@ def load_runs(session: Session, start: datetime, end: datetime, now: datetime) -
             S.updated_at >= S.planned_time,
         )
     )
+    return link_runs(rows)
+
+
+def link_runs(rows) -> list[Run]:
+    """Link stop rows into leg runs by trip id (shared by ``load_runs`` and legs building).
+
+    Each row needs ``eva, stop_id, line, cancelled, planned_arrival, changed_arrival,
+    planned_departure``; the caller has already filtered them (period, observed).
+    """
     trips: dict[str, list[tuple[int, object]]] = defaultdict(list)
     for row in rows:
         if (parts := _split_id(row.stop_id)) is not None:
@@ -162,6 +171,24 @@ def load_runs(session: Session, start: datetime, end: datetime, now: datetime) -
                     runs.append(run)
                 between.append(b.eva)
     return runs
+
+
+def load_services(
+    session: Session, from_eva: str, to_eva: str, day_type: DayType, start: datetime, end: datetime,
+    now: datetime, *, max_transfers: int = 1,
+) -> list[Service]:
+    """Services from precomputed ``leg_services`` (week 9, step 2, task B implements this).
+
+    Replaces ``build_services(load_runs(...))`` in ``search_connections``. Loads only rows of
+    ``day_type`` that a search with ``max_transfers`` can use: services leaving ``from_eva``,
+    services into ``to_eva`` and, for 2 changes, services from a station reached from
+    ``from_eva`` to a station that has a service into ``to_eva`` (few queries, not one per
+    station). Each row becomes a ``Service`` with only the runs entries whose date lies in the
+    Berlin days of [start, end) and whose departure is before ``now``: delays (non-null),
+    cancelled (null count), trips; ``passed`` split from the comma list. Services with no entry
+    left are dropped (MIN_RUNS stays the caller's filter).
+    """
+    raise NotImplementedError
 
 
 def build_services(runs: list[Run]) -> list[Service]:
