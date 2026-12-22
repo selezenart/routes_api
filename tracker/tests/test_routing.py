@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 
 import json
+import random
 
 import pytest
 from sqlalchemy import delete, select
@@ -718,29 +719,55 @@ def test_100_station_leg_services_two_change_search_is_fast(session):
     assert took < 5
 
 
-def test_legs_ready_needs_a_recent_state_row(session):
-    assert not legs_ready(session, NOW)
-    session.add(LegBuildState(id=1, built_until=NOW - timedelta(days=2)))
+def test_legs_are_ready_once_built_even_when_behind(session):
+    assert not legs_ready(session)
+    session.add(LegBuildState(id=1, built_until=NOW - timedelta(days=9)))
     session.commit()
-    assert not legs_ready(session, NOW)
-    session.get(LegBuildState, 1).built_until = NOW - timedelta(hours=23)
-    session.commit()
-    assert legs_ready(session, NOW)
+    assert legs_ready(session)
 
 
-def test_search_falls_back_to_runs_while_legs_are_not_built(session):
+def test_search_reads_raw_stops_only_before_the_first_leg_build(session):
     direct(session, "t1", THU)
     direct(session, "t2", FRI, late=4)
     # no leg_services, no state: the fallback still finds the train
     [opt] = search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW)
     assert opt.legs[0].runs == 2
     fill_legs(session)
-    session.get(LegBuildState, 1).built_until = NOW - timedelta(days=3)  # stale: fallback again
-    session.commit()
-    session.execute(delete(LegService))
+    session.get(LegBuildState, 1).built_until = NOW - timedelta(days=9)  # collection was down
+    session.execute(delete(StopEvent))  # raw stops are not needed any more
     session.commit()
     [opt] = search_connections(session, A, B, time(8, 0), "weekday", START, END, NOW)
     assert opt.legs[0].runs == 2
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_time_window_for_middle_legs_does_not_change_the_results(session, monkeypatch, seed):
+    """Two-change searches with and without the depart_after filter, around midnight too."""
+    rng = random.Random(seed)
+    evas = list(search_module.STATIONS)[:7]
+    for n in range(900):
+        a, b = rng.sample(evas, 2)
+        dep, duration = rng.randrange(1440), rng.randrange(15, 200)
+        runs = [["2026-11-1%d" % d, rng.choice([0, 3, 12, 40, None]), f"t{n}-{d}"] for d in (2, 3, 6)]
+        session.add(LegService(
+            line=f"L{n}", from_eva=a, to_eva=b, dep_min=dep, arr_wall=(dep + duration) % 1440, duration=duration,
+            day_type="weekday", passed="", runs=json.dumps(runs), last_date=FRI.date(), updated_at=NOW))
+    session.add(LegBuildState(id=1, built_until=NOW))
+    session.commit()
+
+    def results():
+        return [search_connections(session, evas[0], evas[1], time(h, 30), "weekday", START, END, NOW,
+                                   max_transfers=2, limit=20) for h in (0, 7, 15, 20, 23)]
+
+    windowed = results()
+    full = search_module.load_services
+
+    def without_window(*args, depart_after, **kwargs):
+        return full(*args, **kwargs)
+
+    monkeypatch.setattr(search_module, "load_services", without_window)
+    assert windowed == results()
+    assert any(o.transfers == 2 for options in windowed for o in options)
 
 
 def test_search_uses_leg_services_when_ready(session):

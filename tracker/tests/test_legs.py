@@ -19,6 +19,7 @@ from tracker.routing.search import build_services, load_runs
 A, C, B = "8000157", "8000096", "8000261"
 D1 = datetime(2026, 11, 16, tzinfo=BERLIN)  # Monday
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=BERLIN)
+BUILT = datetime(2026, 11, 20, tzinfo=BERLIN)  # NOW - SETTLE is 09:00, too short a window after this
 
 
 def at(day, hhmm):
@@ -70,7 +71,7 @@ def entries(row):
 def test_first_build_folds_runs_and_sets_state(session):
     ab(session, "t1", D1, late=4)
     first = build_legs(session, NOW)  # first window is the oldest raw day, not today
-    assert first.runs == 0 and first.built_from == datetime(2026, 11, 6, 21, 0, tzinfo=BERLIN)
+    assert first.runs == 0 and first.built_from == datetime(2026, 11, 7, tzinfo=BERLIN)
     reports = []
     while (report := build_legs(session, NOW)).built_until is not None:
         reports.append(report)
@@ -81,7 +82,7 @@ def test_first_build_folds_runs_and_sets_state(session):
     assert entries(row) == [["2026-11-16", 4, "t1"]]
     assert row.last_date == date(2026, 11, 16) and row.passed == ""
     state = session.get(LegBuildState, 1)
-    assert state.built_until.replace(tzinfo=BERLIN) == NOW
+    assert state.built_until.replace(tzinfo=BERLIN) == BUILT
 
 
 def test_runs_before_the_window_are_not_built_and_later_ones_wait(session):
@@ -100,8 +101,8 @@ def test_backlog_is_built_in_max_span_steps(session):
         if report.built_until is None:
             break
         untils.append(report.built_until)
-        assert report.built_until - report.built_from <= MAX_SPAN + timedelta(hours=3)
-    assert untils[-1] == NOW
+        assert report.built_until - report.built_from <= MAX_SPAN
+    assert untils[-1] == BUILT
     assert [e for r in rows(session) for e in entries(r)] == [
         ["2026-11-16", 0, "t1"], ["2026-11-18", 0, "t2"]]
     assert len(untils) >= 12  # days 11-07 .. 11-20 one day at a time
@@ -128,29 +129,42 @@ def test_second_build_is_idempotent(session):
     assert len(rows(session)) == 1
 
 
-def test_overlap_rechecks_and_replaces_entry_of_the_same_trip(session):
-    now = datetime(2026, 11, 16, 10, 0, tzinfo=BERLIN)
-    ab(session, "t1", D1, late=2, observed_at=now)
-    state = LegBuildState(id=1, built_until=datetime(2026, 11, 16, 9, 30, tzinfo=BERLIN))
-    session.add(state)
+def test_build_waits_until_stops_are_final_and_the_window_is_worth_it(session):
+    ab(session, "t1", D1, late=2)  # arrives 09:00
+    session.add(LegBuildState(id=1, built_until=D1))
     session.commit()
-    build_legs(session, now)  # window starts 06:30, arrival 09:00 is inside
+    # 14:59: only 11:59 h are settled (now - SETTLE), less than BUILD_EVERY
+    early = build_legs(session, at(D1, "14:59"))
+    assert early.built_until is None and rows(session) == []
+    report = build_legs(session, at(D1, "15:00"))
+    assert (report.built_from, report.built_until) == (D1, at(D1, "12:00"))
     assert entries(rows(session)[0]) == [["2026-11-16", 2, "t1"]]
-    # delay update after the first build: the next build replaces the entry, not appends
-    for row in session.scalars(select(StopEvent).where(StopEvent.stop_id == "t1-2")):
-        row.changed_arrival = row.planned_arrival + timedelta(minutes=9)
-    session.commit()
-    build_legs(session, now + timedelta(hours=1))
-    assert entries(rows(session)[0]) == [["2026-11-16", 9, "t1"]]
 
 
-def test_run_outside_window_overlap_is_left_alone(session):
-    now = datetime(2026, 11, 16, 14, 0, tzinfo=BERLIN)
-    ab(session, "t1", D1, late=2, observed_at=now)  # arrives 09:00
-    session.add(LegBuildState(id=1, built_until=datetime(2026, 11, 16, 13, 0, tzinfo=BERLIN)))
+def test_each_run_is_folded_in_once(session):
+    ab(session, "t1", D1)  # arrives 09:00
+    session.add(LegBuildState(id=1, built_until=D1))
     session.commit()
-    report = build_legs(session, now)  # window starts 10:00
-    assert report.runs == 0 and rows(session) == []
+    assert build_legs(session, at(D1, "15:00")).runs == 1
+    assert build_legs(session, D1 + timedelta(days=1, hours=3)).runs == 0  # 12:00 .. 24:00
+
+
+def test_train_that_waits_across_the_window_end_is_not_lost(session):
+    # arrives at B 11:50, leaves B 12:20: B's planned_time is after the window end (12:00)
+    train(session, "t1", D1, [(A, None, "11:00", 0), (B, "11:50", "12:20", 3)])
+    session.add(LegBuildState(id=1, built_until=D1))
+    session.commit()
+    assert build_legs(session, at(D1, "15:00")).runs == 1
+    assert entries(rows(session)[0]) == [["2026-11-16", 3, "t1"]]
+
+
+def test_window_end_is_never_in_the_hour_skipped_in_spring(session):
+    day = datetime(2027, 3, 27, tzinfo=BERLIN)
+    session.add(LegBuildState(id=1, built_until=at(day, "12:00")))
+    session.commit()
+    # 05:30 summer time minus 3 h is 01:30 winter time; wall-clock arithmetic would say 02:30
+    report = build_legs(session, at(day + timedelta(days=1), "05:30"))
+    assert report.built_until == at(day + timedelta(days=1), "01:30")
 
 
 def test_unobserved_stops_are_ignored(session):

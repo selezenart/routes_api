@@ -19,7 +19,7 @@ import json
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from tracker.api.schemas import ConnectionLeg, ConnectionOption
@@ -34,6 +34,7 @@ MAX_TRANSFERS = 2
 MIN_RUNS = 3  # services seen fewer times are too thin to rank on
 WINDOW_HOURS = 3
 MISSED_TRANSFER_PENALTY_MINUTES = 60  # when no later train to wait for is known
+WAIT_MARGIN_MINUTES = 180  # later services loaded to price a missed change, see load_services
 LATE_MINUTES = 6  # same threshold as tracker.db.stats
 DAY = 24 * 60
 
@@ -177,7 +178,7 @@ def link_runs(rows) -> list[Run]:
 
 def load_services(
     session: Session, from_eva: str, to_eva: str, day_type: DayType, start: datetime, end: datetime,
-    now: datetime, *, max_transfers: int = 1,
+    now: datetime, *, max_transfers: int = 1, depart_after: time | None = None,
 ) -> list[Service]:
     """Services from precomputed ``leg_services`` (week 9, step 2).
 
@@ -185,7 +186,9 @@ def load_services(
     ``day_type`` that a search with ``max_transfers`` can use: services leaving ``from_eva``,
     services into ``to_eva`` and, for 2 changes, services from a station reached from
     ``from_eva`` to a station that has a service into ``to_eva`` (few queries, not one per
-    station). Each row becomes a ``Service`` with only the runs entries whose date lies in the
+    station). With ``depart_after`` those middle services are limited to departures that a first
+    leg leaving within WINDOW_HOURS can reach, plus WAIT_MARGIN for the cost of a missed change
+    (``_miss_cost``, capped, so later services do not change it). Each row becomes a ``Service`` with only the runs entries whose date lies in the
     Berlin days of [start, end) and whose departure is before ``now``: delays (non-null),
     cancelled (null count), trips; ``passed`` split from the comma list. Services with no entry
     left are dropped (MIN_RUNS stays the caller's filter).
@@ -207,10 +210,10 @@ def load_services(
     if max_transfers:
         into = fetch(L.to_eva == to_eva)
         if max_transfers >= 2:
-            reached = {r.to_eva for r in out} - {to_eva}
             entries = {r.from_eva for r in into} - {from_eva}
-            if reached and entries:
-                fetch(L.from_eva.in_(reached), L.to_eva.in_(entries))
+            reached = [r for r in out if r.to_eva != to_eva]
+            if entries and (middle := _reachable(reached, depart_after)):
+                fetch(or_(*middle), L.to_eva.in_(entries))
     services = []
     for row in rows.values():
         service = Service(row.line, row.from_eva, row.to_eva, row.dep_min, row.duration, row.day_type,
@@ -227,6 +230,30 @@ def load_services(
         if service.runs:
             services.append(service)
     return services
+
+
+def _reachable(first_legs: list[LegService], depart_after: time | None) -> list:
+    """One condition per station that ``first_legs`` reach: its services a change can use."""
+    L = LegService
+    if depart_after is None:
+        return [L.from_eva == eva for eva in {r.to_eva for r in first_legs}]
+    start = depart_after.hour * 60 + depart_after.minute
+    arrivals: dict[str, list[int]] = defaultdict(list)  # minutes after ``start``
+    for r in first_legs:
+        if (offset := (r.dep_min - start) % DAY) < WINDOW_HOURS * 60:
+            arrivals[r.to_eva].append(offset + r.duration)
+    conditions = []
+    for eva, minutes in arrivals.items():
+        first = min(minutes) + MIN_TRANSFER_MINUTES
+        span = max(minutes) + MAX_TRANSFER_MINUTES + WAIT_MARGIN_MINUTES - first
+        if span >= DAY:
+            conditions.append(L.from_eva == eva)
+            continue
+        lo = (start + first) % DAY
+        hi = (lo + span) % DAY
+        inside = L.dep_min.between(lo, hi) if lo <= hi else or_(L.dep_min >= lo, L.dep_min <= hi)
+        conditions.append(and_(L.from_eva == eva, inside))
+    return conditions
 
 
 def build_services(runs: list[Run]) -> list[Service]:
@@ -445,14 +472,15 @@ def score(
                   (first.dep_min - rel_start) % DAY)
 
 
-def legs_ready(session: Session, now: datetime) -> bool:
-    """True when leg_services is built up to at most a day before ``now``."""
-    state = session.get(LegBuildState, 1)
-    if state is None:
-        return False
-    built = state.built_until
-    built = built.replace(tzinfo=BERLIN) if built.tzinfo is None else built.astimezone(BERLIN)
-    return built >= now.astimezone(BERLIN) - timedelta(days=1)
+def legs_ready(session: Session) -> bool:
+    """True once leg_services was built at all.
+
+    Also when it is behind (collection was down): the fallback reads every raw stop of the
+    period, ~90 MB per search at 100 stations, and Neon's free plan allows 5 GB a month.
+    So on a new database that already holds two weeks of stops, the search history is partial
+    until the first builds have caught up (one day of history per collection run).
+    """
+    return session.get(LegBuildState, 1) is not None
 
 
 def search_connections(
@@ -486,10 +514,10 @@ def search_connections(
         raise ValueError(f"max_transfers must be 0..{MAX_TRANSFERS}")
     if via_eva is not None and via_eva in (from_eva, to_eva):
         raise ValueError("via_eva must differ from from_eva and to_eva")
-    if legs_ready(session, now):
+    if legs_ready(session):
         loaded = load_services(session, from_eva, to_eva, day_type, start, end, now,
-                               max_transfers=max_transfers)
-    else:  # backlog still building (e.g. right after deploy): slower, but complete
+                               max_transfers=max_transfers, depart_after=depart_after)
+    else:  # nothing built yet (new database)
         loaded = [s for s in build_services(load_runs(session, start, end, now)) if s.day_type == day_type]
     services = [s for s in loaded if s.runs >= MIN_RUNS]
     index = index_services(services)

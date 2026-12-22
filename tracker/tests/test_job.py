@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from tracker.collector.client import TimetablesClient
 from tracker.collector.job import run_once
@@ -222,6 +222,40 @@ def test_revoked_cancellation_does_not_stick(env):
     api.fchg_xml = EMPTY  # the feed no longer mentions the cancellation
     run(now=NOW + timedelta(minutes=3))
     assert not stop_rows(factory)["2"].cancelled
+
+
+def test_stop_that_left_the_feed_keeps_its_delay_and_counts_as_checked(env):
+    api, _, factory, run = env
+    run()
+    long_ago = datetime(2026, 11, 1, tzinfo=BERLIN)
+    with factory() as session:
+        for row in session.scalars(select(StopEvent)):
+            row.updated_at = long_ago
+        session.commit()
+    api.fchg_xml = EMPTY
+    report = run(now=NOW + timedelta(minutes=3))
+    row = stop_rows(factory)["1"]
+    assert row.delay_minutes == 8 and row.changed_platform == "5"
+    # updated_at >= planned_time is what makes a stop "observed" for the statistics
+    assert row.updated_at > long_ago.replace(tzinfo=None)
+    assert report.results[0].stops_saved == len(stop_rows(factory))
+
+
+def test_warm_run_reads_only_stops_the_feed_mentions(env):
+    api, _, factory, run = env
+    run()
+    api.fchg_xml = '<timetable><s id="2222222222222222222-2611131215-1"><dp cs="p"/></s></timetable>'
+    read = []
+
+    def count(state):
+        if state.is_select:
+            read.append(str(state.statement))
+
+    event.listen(factory, "do_orm_execute", count)
+    run(now=NOW + timedelta(minutes=3))
+    event.remove(factory, "do_orm_execute", count)
+    stops = [sql for sql in read if "FROM stop_events" in sql and "stop_events.category" in sql]
+    assert len(stops) == 1 and "stop_events.stop_id IN" in stops[0]
 
 
 def test_explicit_planned_status_clears_cancellation(env):

@@ -41,7 +41,7 @@ the timetable. (The original Django app is in the git history.)
 
 ```mermaid
 flowchart LR
-    DB["DB Timetables API<br/>(XML)"] -->|"plan + changes<br/>every 5 min"| C["Collector<br/>GitHub Actions"]
+    DB["DB Timetables API<br/>(XML)"] -->|"plan + changes<br/>every 30 min"| C["Collector<br/>Vercel Schedule"]
     C -->|"merge, upsert"| PG[("PostgreSQL<br/>Neon")]
     PG --> API["FastAPI<br/>stats + /connections<br/>Vercel"]
     API -->|"JSON (OpenAPI)"| UI["React dashboard<br/>Vercel"]
@@ -75,10 +75,13 @@ Runs without a server, on free tiers:
 | Dashboard | Vercel project from `dashboard/` | `VITE_API_URL` points at the API |
 | API | Vercel project from the repo root (`app.py`, region `fra1`) | `DATABASE_URL`, `CORS_ORIGINS` |
 | Database | Neon Postgres (Vercel Marketplace) | migrations with `alembic upgrade head` |
-| Collector | GitHub Actions, [`collect.yml`](.github/workflows/collect.yml) every 5 minutes | secrets `DB_CLIENT_ID`, `DB_API_KEY`, `DATABASE_URL` |
+| Collector | Vercel Schedule in [`vercel.json`](vercel.json), every 30 minutes | `CRON_SECRET`, `DB_CLIENT_ID`, `DB_API_KEY`; [`collect.yml`](.github/workflows/collect.yml) (GitHub Actions) is a manual backup |
 
-GitHub runs schedules late at busy times; the change feed looks two hours back, so a late run
-still catches up. For a fully self-hosted setup, `docker compose up -d` runs the whole stack
+The change feed looks two hours back, so a late run still catches up. Neon's free plan allows
+5 GB of transfer a month, so collection reads as little as it can: about 120 MB a day at 100
+stations, measured with [`_tools/measure_transfer.py`](_tools/measure_transfer.py) on synthetic data.
+
+For a fully self-hosted setup, `docker compose up -d` runs the whole stack
 (PostgreSQL, migrations, collector, API) on any machine.
 
 ## Run locally

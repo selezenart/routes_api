@@ -1,12 +1,10 @@
 name: Collect
 
-# Runs one collection cycle (planned timetables + changes for every station) on a schedule.
-# GitHub runs schedules only from the default branch, at best every 5 minutes and sometimes
-# late; the change feed looks two hours back, so a late run still catches up.
+# Runs one collection cycle (planned timetables + changes for every station) by hand.
+# The regular trigger is the Vercel schedule in vercel.json. No schedule here: every extra run
+# reads from Neon, whose free plan allows 5 GB of transfer a month.
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:

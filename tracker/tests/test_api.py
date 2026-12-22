@@ -849,4 +849,4 @@ def test_vercel_json_schedules_collection():
     config = json.loads((Path(__file__).parents[2] / "vercel.json").read_text())
     assert config["framework"] == "fastapi"
     assert config["regions"] == ["fra1"]
-    assert config["schedules"]["collect"] == {"schedule": "*/15 * * * *", "path": "/internal/collect"}
+    assert config["schedules"]["collect"] == {"schedule": "*/30 * * * *", "path": "/internal/collect"}

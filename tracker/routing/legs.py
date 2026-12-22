@@ -4,9 +4,12 @@ Building trip-linked runs from raw stops on every /connections request loads eve
 period (~660k rows at 100 stations). Instead each collection run folds newly finished runs into
 ``leg_services`` (see the model), and the search reads only the services it needs.
 
-Build window: runs whose planned arrival at B is in [built_until - OVERLAP, end), with
-end = min(now, built_until + MAX_SPAN). OVERLAP re-checks recent runs, because the collector
-keeps updating stops up to ~3 h after they are due (tracker.collector.poller.window_hours).
+Build window: runs whose planned arrival at B is in [built_until, end), with
+end = min(now - SETTLE, built_until + MAX_SPAN). The collector keeps updating stops up to 3 h
+after they are due (tracker.collector.poller.window_hours); SETTLE waits for that, so each run is
+folded in once and never re-read. A build is due only when the window spans BUILD_EVERY: each
+build also reads MAX_TRIP of earlier stops, and reads are what Neon's free plan limits. So the
+search history ends 3 to 15 hours before now, which does not matter for two weeks of runs.
 First build (no state): built_until = Berlin midnight of today - (RAW_DAYS - 1), so a backlog is
 built MAX_SPAN at a time over several runs.
 """
@@ -28,7 +31,8 @@ from tracker.db.retention import RAW_DAYS
 from tracker.routing.search import Run, _day_type, link_runs
 from tracker.stations import STATIONS
 
-OVERLAP = timedelta(hours=3)
+SETTLE = timedelta(hours=3)  # stops are final this long after they are due
+BUILD_EVERY = timedelta(hours=12)  # smallest window worth a build
 MAX_SPAN = timedelta(hours=24)  # most arrival time one call folds in (bounds backlog work)
 CHUNK = 150  # rows per tuple-IN query: 6 variables each, stays far below any dialect limit
 MAX_TRIP = timedelta(hours=12)  # longest planned A -> B ride: stops this far before the window are loaded
@@ -58,9 +62,12 @@ def build_legs(session: Session, now: datetime, *, time_left: Callable[[], bool]
         built_until = datetime.combine(first_day, datetime.min.time(), tzinfo=BERLIN)
     else:
         built_until = _aware(state.built_until)
-    window_start = built_until - OVERLAP
-    window_end = min(now, built_until + MAX_SPAN)
-    if window_end <= built_until:
+    window_start = built_until
+    # On UTC instants: Berlin wall-clock arithmetic can land in the hour skipped in spring.
+    start_utc = built_until.astimezone(UTC)
+    end_utc = min(now.astimezone(UTC) - SETTLE, start_utc + MAX_SPAN)
+    window_end = end_utc.astimezone(BERLIN)
+    if end_utc - start_utc < BUILD_EVERY:
         return LegBuildReport(None, None, 0, 0)
     rows = session.execute(
         select(
@@ -68,7 +75,8 @@ def build_legs(session: Session, now: datetime, *, time_left: Callable[[], bool]
             S.planned_departure,
         ).where(
             S.eva.in_(list(STATIONS)),
-            S.planned_time >= window_start - MAX_TRIP, S.planned_time < window_end,
+            # planned_time is the departure: a train that arrives in the window may leave after it
+            S.planned_time >= window_start - MAX_TRIP, S.planned_time < window_end + SETTLE,
             S.planned_time < now, S.updated_at >= S.planned_time,
         )
     )
