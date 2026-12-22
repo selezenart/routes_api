@@ -6,6 +6,9 @@ Week 7, task A implements it. Contract:
 - Planned timetable hours already fetched are read back from the database (table
   ``plan_hours`` records which hours were fetched); only missing hours are fetched.
 - Then fetches the change feed per station, merges and upserts, like ``Poller.poll_changes``.
+- Reads from the database are kept small: Neon's free plan allows 5 GB of transfer a month.
+  Only stops the feed mentions are read, once; writes do not count. Measure changes here with
+  ``_tools/measure_transfer.py``.
 - API calls are spaced at least ``min_interval`` seconds apart (free quota: 60 per minute).
 """
 
@@ -18,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from tracker.collector.client import TimetablesClient
@@ -28,7 +31,7 @@ from tracker.collector.retry import call_with_retries
 from tracker.db.lock import collection_lock
 from tracker.db.models import PlanHour, StopEvent
 from tracker.db.retention import RollupReport, roll_up, rolled_until
-from tracker.db.store import upsert_stops
+from tracker.db.store import stop_values, upsert_stops
 from tracker.routing.legs import LegBuildReport, build_legs, prune_legs
 
 logger = logging.getLogger("tracker.collector")
@@ -197,19 +200,52 @@ def _poll_changes(client, session, eva, name, hours, now, archive_dir, sleep) ->
     start, end = hours[0], hours[-1] + timedelta(hours=1)
     xml = call_with_retries(lambda: client.full_changes(eva), sleep=sleep)
     archive_quietly(archive_dir, eva, "fchg", now, xml)
-    rows = session.scalars(
-        select(StopEvent).where(
-            StopEvent.eva == eva, StopEvent.planned_time >= _db_time(start), StopEvent.planned_time < _db_time(end)
-        )
+    changes = parse_timetable(xml).stops
+    mentioned = [change.stop_id for change in changes]
+    window = (
+        StopEvent.eva == eva, StopEvent.planned_time >= _db_time(start), StopEvent.planned_time < _db_time(end)
     )
-    planned = [_stop_from_row(row) for row in rows]
-    stops = merge_window(planned, parse_timetable(xml).stops, start, end)
-    saved = upsert_stops(session, eva, name, stops)
+    rows = {
+        row.stop_id: row
+        for row in session.execute(select(*_POLL_COLUMNS).where(*window, StopEvent.stop_id.in_(mentioned)))
+    }
+    # Every stop in the window was checked now. One the feed does not mention keeps its last
+    # known times, but not a cancellation. Both happen in the database, without reading rows.
+    saved = session.execute(
+        update(StopEvent).where(*window).values(updated_at=_db_time(datetime.now(timezone.utc)), station=name),
+        execution_options={"synchronize_session": False},
+    ).rowcount
+    session.execute(
+        update(StopEvent)
+        .where(*window, StopEvent.cancelled.is_(True), StopEvent.stop_id.not_in(mentioned))
+        .values(cancelled=False),
+        execution_options={"synchronize_session": False},
+    )
+    known = {stop_id: _stop_from_row(row) for stop_id, row in rows.items()}
+    extra, changed = [], []
+    for stop in merge_window(list(known.values()), changes, start, end):
+        row = rows.get(stop.stop_id)
+        if row is None:
+            extra.append(stop)
+        elif (values := stop_values(stop)) != {**stop_values(known[stop.stop_id]), "cancelled": row.cancelled}:
+            changed.append({"id": row.id, **values})
+    if changed:
+        session.execute(update(StopEvent), changed)  # by primary key, returns nothing
+    if extra:
+        saved += upsert_stops(session, eva, name, extra)
     session.commit()
     return saved
 
 
-def _stop_from_row(row: StopEvent) -> Stop:
+_POLL_COLUMNS = (
+    StopEvent.id, StopEvent.stop_id, StopEvent.category, StopEvent.number, StopEvent.line,
+    StopEvent.planned_arrival, StopEvent.changed_arrival, StopEvent.planned_departure,
+    StopEvent.changed_departure, StopEvent.planned_platform, StopEvent.changed_platform,
+    StopEvent.cancelled,
+)
+
+
+def _stop_from_row(row) -> Stop:
     """Rebuild the planned (plus last known changed) stop from its stored row."""
     # status stays None on purpose: the latest change feed decides on cancellation, so a
     # revoked cancellation does not stick. Changed times and platform are carried on purpose: a

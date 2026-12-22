@@ -142,7 +142,7 @@ class LegService(Base):
 
 class LegBuildState(Base):
     """Single row (id = 1): runs whose planned arrival at B is before ``built_until`` were
-    folded into leg_services (minus the re-check overlap, see tracker.routing.legs)."""
+    folded into leg_services (see tracker.routing.legs)."""
 
     __tablename__ = "leg_build_state"
 

@@ -38,22 +38,30 @@ def upsert_stops(session: Session, eva: str, station: str, stops: Sequence[Stop]
 
 
 def _fill(row: StopEvent, station: str, stop: Stop, now: datetime) -> None:
+    row.station = station
+    row.updated_at = now
+    for name, value in stop_values(stop).items():
+        setattr(row, name, value)
+
+
+def stop_values(stop: Stop) -> dict[str, object]:
+    """Column values that depend only on ``stop`` (not on the station name or the save time)."""
     arrival = stop.arrival or _NONE
     departure = stop.departure or _NONE
-    row.station = station
-    row.category = stop.category
-    row.number = stop.number
-    row.line = stop.line_name or None
-    row.planned_arrival = arrival.planned_time
-    row.changed_arrival = arrival.changed_time
-    row.planned_departure = departure.planned_time
-    row.changed_departure = departure.changed_time
-    row.planned_platform = departure.planned_platform or arrival.planned_platform
-    row.changed_platform = departure.changed_platform or arrival.changed_platform
-    row.cancelled = stop.cancelled
-    row.updated_at = now
-    row.planned_time = stop.planned_time
-    row.delay_minutes = stop.delay_minutes
     local = stop.planned_time.astimezone(BERLIN) if stop.planned_time else None
-    row.hour_berlin = local.hour if local else None
-    row.weekday_berlin = local.weekday() if local else None
+    return {
+        "category": stop.category,
+        "number": stop.number,
+        "line": stop.line_name or None,
+        "planned_arrival": arrival.planned_time,
+        "changed_arrival": arrival.changed_time,
+        "planned_departure": departure.planned_time,
+        "changed_departure": departure.changed_time,
+        "planned_platform": departure.planned_platform or arrival.planned_platform,
+        "changed_platform": departure.changed_platform or arrival.changed_platform,
+        "cancelled": stop.cancelled,
+        "planned_time": stop.planned_time,
+        "delay_minutes": stop.delay_minutes,
+        "hour_berlin": local.hour if local else None,
+        "weekday_berlin": local.weekday() if local else None,
+    }

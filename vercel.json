@@ -3,6 +3,6 @@
   "framework": "fastapi",
   "regions": ["fra1"],
   "schedules": {
-    "collect": { "schedule": "*/15 * * * *", "path": "/internal/collect" }
+    "collect": { "schedule": "*/30 * * * *", "path": "/internal/collect" }
   }
 }
